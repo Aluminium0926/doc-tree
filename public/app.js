@@ -1,4 +1,4 @@
-import { enhanceChemBlocks } from './chem.js?v=1.0.72'
+import { enhanceChemBlocks } from './chem.js?v=1.0.73'
 import { $, esc, trunc, formatTokens, usageLine } from './modules/util.js'
 import { renderMarkdown, enhanceCodeBlocks } from './modules/markdown.js'
 import { apiFetch, apiJson, apiStream, uploadFile, fileUrl, exportUrl } from './modules/api.js'
