@@ -383,8 +383,19 @@ console.log('\n=== 7. 树 / 分组 / 导出 / 高亮 / 指令 ===')
   ok('重新生成后写入 shortV=2', treeAfter.json.tree.nodes[shortNodeId]?.shortV === 2, String(treeAfter.json.tree.nodes[shortNodeId]?.shortV))
   ok('短标题已写进树', treeAfter.json.tree.nodes[shortNodeId]?.short === snOld.json.short, treeAfter.json.tree.nodes[shortNodeId]?.short)
 
-  // cleanShort：去引号/标点、截断 14 字
-const { cleanShort, isGenericShort } = await import(pathToFileURL(path.join(ROOT, 'lib/services/shorten.mjs')).href)
+  // 并发补标题：多个请求同时读改写，不能互相覆盖（否则每次打开都会重新生成）
+  const concIds = []
+  for (const q of ['并发标题一', '并发标题二', '并发标题三']) {
+    const r = await sse('/api/ask', { docId: docA, question: q, anchor: { kind: 'doc', page: 1, quote: '' } })
+    concIds.push(r.events.find((e) => e.type === 'meta')?.node?.id)
+  }
+  await Promise.all(concIds.map((id) => post('/api/node/shorten', { docId: docA, nodeId: id })))
+  const treeConc = await get(`/api/doc/${docA}`)
+  const versions = concIds.map((id) => treeConc.json.tree.nodes[id]?.shortV)
+  ok('并发补标题后每条都写入 shortV（不互相覆盖）', versions.every((v) => v === 2), JSON.stringify(versions))
+
+  // cleanShort：去引号/标点、截断 18 字
+  const { cleanShort, isGenericShort } = await import(pathToFileURL(path.join(ROOT, 'lib/services/shorten.mjs')).href)
   ok('空话判定：讲解本页内容', isGenericShort('讲解本页内容') === true)
   ok('空话判定：请求解释说明', isGenericShort('请求解释说明') === true)
   ok('空话判定：这是什么情况', isGenericShort('这是什么情况') === true)
