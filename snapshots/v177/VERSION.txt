@@ -1,0 +1,8 @@
+DocTree v177 / APP 1.0.67
+构建时间: 2026-11-30
+基线: v171 / 1.0.61（tag pre-v177 = 04e8757）
+本次: Fischer 投影 + app.js 模块拆分 + 分组操作（重命名/合并/解散）+ CI + 脚本归档
+测试: API 96 + UI 135 + Electron 16
+安装版: 已更新到 1.0.67（数据 38 docs / 24 trees / 7 groups 不变）
+便携包: release\DocTree-win32-x64（525 MB）
+回滚: 见 docs/v177-release.md
