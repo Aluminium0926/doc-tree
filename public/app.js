@@ -1,4 +1,4 @@
-import { enhanceChemBlocks } from './chem.js?v=1.0.68'
+import { enhanceChemBlocks } from './chem.js?v=1.0.69'
 import { $, esc, trunc, formatTokens, usageLine } from './modules/util.js'
 import { renderMarkdown, enhanceCodeBlocks } from './modules/markdown.js'
 import { apiFetch, apiJson, apiStream, uploadFile, fileUrl, exportUrl } from './modules/api.js'
@@ -237,7 +237,8 @@ function applySavedWidths(fromCurrent = false) {
   l = Math.min(l, Math.max(180, Math.min(460, W - r - minViewer)))
   l = Math.max(180, l)
 
-  if (!collapsed) $('#app').style.setProperty('--left', l + 'px')
+  // 收起时也要把 --left 归零，让过渡从当前宽度平滑收回去
+  $('#app').style.setProperty('--left', (collapsed ? 0 : l) + 'px')
   $('#app').style.setProperty('--right', r + 'px')
 }
 

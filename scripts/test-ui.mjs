@@ -1340,6 +1340,32 @@ console.log('\n=== 10. 树视图：模型短标题 + 点击定位 ===')
   ok('点块后在右侧高亮对应回答', Boolean(after.flashed) && after.cards.includes(after.flashed), JSON.stringify(after))
 }
 
+console.log('\n=== 11. 侧栏收起/展开过渡动画 ===')
+{
+  // 先确保是展开状态
+  const collapsedNow = await page.evaluate(() => document.querySelector('#app').classList.contains('collapsed'))
+  if (collapsedNow) {
+    await page.evaluate(() => document.querySelector('#btn-sidebar')?.click())
+    await sleep(400)
+  }
+  const collapse = []
+  await page.evaluate(() => document.querySelector('#btn-sidebar')?.click())
+  for (let i = 0; i < 6; i++) {
+    collapse.push(await page.evaluate(() => Math.round(document.querySelector('#library').getBoundingClientRect().width)))
+    await sleep(45)
+  }
+  ok('收起有过渡（出现中间宽度）', collapse.some((w) => w > 15 && w < 200), JSON.stringify(collapse))
+  const expand = []
+  await page.evaluate(() => document.querySelector('#btn-sidebar')?.click())
+  for (let i = 0; i < 6; i++) {
+    expand.push(await page.evaluate(() => Math.round(document.querySelector('#library').getBoundingClientRect().width)))
+    await sleep(45)
+  }
+  ok('展开有过渡（出现中间宽度）', expand.some((w) => w > 15 && w < 200), JSON.stringify(expand))
+  const finallyW = await page.evaluate(() => Math.round(document.querySelector('#library').getBoundingClientRect().width))
+  ok('展开后回到正常宽度', finallyW > 180, String(finallyW))
+}
+
 await browser.close()
 mock.close()
 
