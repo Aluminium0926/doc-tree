@@ -1,4 +1,4 @@
-import { enhanceChemBlocks } from './chem.js?v=1.0.71'
+import { enhanceChemBlocks } from './chem.js?v=1.0.72'
 import { $, esc, trunc, formatTokens, usageLine } from './modules/util.js'
 import { renderMarkdown, enhanceCodeBlocks } from './modules/markdown.js'
 import { apiFetch, apiJson, apiStream, uploadFile, fileUrl, exportUrl } from './modules/api.js'
@@ -2310,7 +2310,8 @@ function updateTreeBlock(nodeId, text) {
 async function requestShort(nodeId) {
   const docId = S.doc?.id
   const node = S.tree.nodes?.[nodeId]
-  if (!docId || !node || node.short || node._shortLoading) return
+  // shortV 是标题版本：旧版本（更笼统的）要重新生成
+  if (!docId || !node || (node.short && node.shortV === 2) || node._shortLoading) return
   node._shortLoading = true
   try {
     const r = await apiFetch('/api/node/shorten', {
@@ -2322,6 +2323,7 @@ async function requestShort(nodeId) {
       const j = await r.json()
       if (j.short) {
         node.short = j.short
+        node.shortV = 2
         updateTreeBlock(nodeId, j.short)
       }
     }
@@ -2332,7 +2334,7 @@ async function requestShort(nodeId) {
 // 打开树视图时，给还没有小标题的节点补上（限并发 3，避免一次刷爆）
 async function backfillShorts() {
   const missing = Object.values(S.tree.nodes || {})
-    .filter((n) => !n.short)
+    .filter((n) => !n.short || n.shortV !== 2)
     .map((n) => n.id)
     .slice(0, 60)
   let i = 0
