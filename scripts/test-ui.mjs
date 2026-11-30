@@ -1302,7 +1302,19 @@ console.log('\n=== 9. 分组操作：重命名 / 合并 / 解散 ===')
 
 console.log('\n=== 10. 树视图：模型短标题 + 点击定位 ===')
 {
-  // 打开一份文档，问一个问题（走 UI，顺便验证回答完成后自动生成标题）
+  // 先造一条比较长的追问链（10 个节点），让右侧需要滚动
+  const docId = await page.evaluate(() => document.querySelector('.doc-item')?.dataset.id)
+  let parentId = null
+  for (let i = 0; i < 10; i++) {
+    const res = await fetch(`${BASE}/api/ask`, {
+      method: 'POST',
+      headers: { ...CLIENT, 'content-type': 'application/json' },
+      body: JSON.stringify({ docId, question: `链条问题 ${i + 1}`, parentId, anchor: { kind: 'doc', page: 1, quote: '' } })
+    })
+    const txt = await res.text()
+    parentId = [...txt.matchAll(/"id":"([0-9a-f]{12})"/g)][0]?.[1]
+  }
+  // 打开文档，再用 UI 问一个问题（验证回答完成后自动生成标题）
   await page.evaluate(() => document.querySelector('.doc-item')?.click())
   await sleep(1200)
   await page.click('#q')
@@ -1325,19 +1337,33 @@ console.log('\n=== 10. 树视图：模型短标题 + 点击定位 ===')
   ok('块里不再有第二段（整篇文档/引用）', tv.blocks.every((b) => !b.hasQuote), JSON.stringify(tv.blocks))
   ok('短标题来自模型（模拟摘要）', tv.blocks.some((b) => b.text.includes('模拟摘要')), JSON.stringify(tv.blocks.map((b) => b.text)))
 
-  // 点块 → 关闭树视图并在右侧定位
-  await page.evaluate(() => {
-    const node = document.querySelector('.tv-node')
-    node?.closest('g')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  // 把右侧滚到底，再点第一个块：应该滚回顶部那一条
+  await page.evaluate(() => { document.querySelector('#tree').scrollTop = 999999 })
+  await sleep(200)
+  const scrollBefore = await page.evaluate(() => Math.round(document.querySelector('#tree').scrollTop))
+  const box = await page.evaluate(() => {
+    const t = [...document.querySelectorAll('.tv-node')][0]
+    const r = t.getBoundingClientRect()
+    return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), nid: t.dataset.nid }
   })
-  await sleep(400)
-  const after = await page.evaluate(() => ({
-    tvHidden: document.querySelector('#treeview').hidden,
-    flashed: document.querySelector('.node.tv-flash')?.dataset.id || '',
-    cards: [...document.querySelectorAll('.node')].map((n) => n.dataset.id).filter(Boolean)
-  }))
+  await page.mouse.click(box.x, box.y)
+  await sleep(500)
+  const after = await page.evaluate((nid) => {
+    const el = document.querySelector(`.node[data-id="${nid}"]`)
+    const card = el?.querySelector(':scope > .node-card')
+    const r = card?.getBoundingClientRect()
+    return {
+      tvHidden: document.querySelector('#treeview').hidden,
+      flashed: el?.classList.contains('tv-flash') || false,
+      scrollAfter: Math.round(document.querySelector('#tree').scrollTop),
+      cardTop: r ? Math.round(r.top) : null,
+      cardInView: r ? r.top > 60 && r.bottom < 900 : false
+    }
+  }, box.nid)
   ok('点块后树视图关闭', after.tvHidden === true, JSON.stringify(after))
-  ok('点块后在右侧高亮对应回答', Boolean(after.flashed) && after.cards.includes(after.flashed), JSON.stringify(after))
+  ok('点块后滚回对应回答（从底部滚到顶部）', after.scrollAfter < scrollBefore - 100, JSON.stringify({ scrollBefore, after }))
+  ok('点块后目标卡片在视口内', after.cardInView === true, JSON.stringify(after))
+  ok('点块后高亮对应回答', after.flashed === true, JSON.stringify(after))
 }
 
 console.log('\n=== 11. 侧栏收起/展开过渡动画 ===')

@@ -1,4 +1,4 @@
-import { enhanceChemBlocks } from './chem.js?v=1.0.69'
+import { enhanceChemBlocks } from './chem.js?v=1.0.70'
 import { $, esc, trunc, formatTokens, usageLine } from './modules/util.js'
 import { renderMarkdown, enhanceCodeBlocks } from './modules/markdown.js'
 import { apiFetch, apiJson, apiStream, uploadFile, fileUrl, exportUrl } from './modules/api.js'
@@ -2480,12 +2480,20 @@ function jumpToNode(id) {
     cur = cur.parentId ? S.tree.nodes[cur.parentId] : null
   }
   closeTreeView()
-  renderTree()
-  const el = document.querySelector(`.node[data-id="${id}"]`)
-  if (!el) return
-  el.scrollIntoView({ block: 'center' })
-  el.classList.add('tv-flash')
-  setTimeout(() => el.classList.remove('tv-flash'), 1200)
+  // 不能用默认的 preserve：renderTree 会在下一帧把 scrollTop 还原回旧位置，
+  // 把刚才的定位直接冲掉（v179 用户报「点块定位不回去」就是这个原因）。
+  renderTree({ preserve: false })
+  requestAnimationFrame(() => {
+    const el = document.querySelector(`.node[data-id="${id}"]`)
+    if (!el) return
+    // .node 包着整棵子树的 .children，比卡片大得多；直接对它 scrollIntoView
+    // 会按"整棵子树"居中，卡片本身反而落到视口外。要定位的是这一条自己的卡片。
+    const card = el.querySelector(':scope > .node-card') || el
+    card.scrollIntoView({ block: 'center' })
+    el.classList.add('tv-flash')
+    clearTimeout(el._flashTimer)
+    el._flashTimer = setTimeout(() => el.classList.remove('tv-flash'), 1300)
+  })
 }
 
 function bindTreeView() {
