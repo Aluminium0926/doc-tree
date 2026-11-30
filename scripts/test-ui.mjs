@@ -36,12 +36,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 /* ---------- 假模型 ---------- */
 let lastLlmBody = null
 let lastImageBody = null
+let lastTitleBody = null
 const mock = http.createServer(async (req, res) => {
   let raw = ''
   for await (const c of req) raw += c
   const body = JSON.parse(raw || '{}')
   lastLlmBody = body
   if (raw.includes('image_url')) lastImageBody = body
+  if (JSON.stringify(body).includes('标题生成器')) lastTitleBody = body
   const lastUser = [...(body.messages || [])].reverse().find((m) => m.role === 'user')
   const text = '## 模拟结论\n\n这是针对「' + String(lastUser?.content || '').slice(-30) + '」的回答。\n\n- 第一条\n- 第二条'
   if (!body.stream) {
@@ -1335,7 +1337,9 @@ console.log('\n=== 10. 树视图：模型短标题 + 点击定位 ===')
   ok('树视图能打开', tv.open === true)
   ok('块里是短标题（不是原问题）', tv.blocks.length > 0 && tv.blocks[0].text.length > 0 && tv.blocks[0].text.length <= 20, JSON.stringify(tv.blocks))
   ok('块里不再有第二段（整篇文档/引用）', tv.blocks.every((b) => !b.hasQuote), JSON.stringify(tv.blocks))
-  ok('短标题来自模型（模拟摘要）', tv.blocks.some((b) => b.text.includes('模拟摘要')), JSON.stringify(tv.blocks.map((b) => b.text)))
+ok('短标题来自模型（模拟摘要）', tv.blocks.some((b) => b.text.includes('模拟摘要')), JSON.stringify(tv.blocks.map((b) => b.text)))
+  // 推理模型会把 token 花在 reasoning 上：预算给太小会返回空 content（v181 实测踩过）
+  ok('标题请求的 max_tokens 足够（≥200）', (lastTitleBody?.max_tokens || 0) >= 200, String(lastTitleBody?.max_tokens))
 
   // 把右侧滚到底，再点第一个块：应该滚回顶部那一条
   await page.evaluate(() => { document.querySelector('#tree').scrollTop = 999999 })

@@ -374,6 +374,12 @@ console.log('\n=== 7. 树 / 分组 / 导出 / 高亮 / 指令 ===')
   const treeAfter = await get(`/api/doc/${docA}`)
   ok('短标题已写进树', treeAfter.json.tree.nodes[shortNodeId]?.short === sn.json.short, treeAfter.json.tree.nodes[shortNodeId]?.short)
 
+  // cleanShort：去引号/标点、截断 14 字
+  const { cleanShort } = await import(pathToFileURL(path.join(ROOT, 'lib/services/shorten.mjs')).href)
+  eq('标题清洗：去引号', cleanShort('「输出结果分析」'), '输出结果分析')
+  eq('标题清洗：去句末标点', cleanShort('输出结果分析。'), '输出结果分析')
+  ok('标题清洗：超长截断到 14 字', cleanShort('一二三四五六七八九十一二三四五六').length === 14, String(cleanShort('一二三四五六七八九十一二三四五六').length))
+
   const ask2 = await sse('/api/ask', { docId: docA, question: '导出测试', anchor: { kind: 'doc', page: 1, quote: '' } })
   ok('再问一次成功', ask2.events.some((e) => e.type === 'done'))
   const exp = await get(`/api/export/${docA}`)
