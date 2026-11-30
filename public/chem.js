@@ -96,13 +96,42 @@ function cleanConditions(s) {
 function parseBlock(kind, raw) {
   const meta = {}
   const body = []
+  const rowLines = []
+  const isFischer = kind === 'fischer'
   for (const line of String(raw || '').split(/\r?\n/)) {
     const m = line.match(
-      /^(label|name|conditions?|reaction|smiles|reactants?|educts?|substrates?|products?|reagents?)\s*[:：]\s*(.*)$/i
+      /^(label|name|conditions?|reaction|smiles|style|chain|top|bottom|wedges|rows?|reactants?|educts?|substrates?|products?|reagents?)\s*[:：]\s*(.*)$/i
     )
-    if (m) meta[m[1].toLowerCase()] = m[2].trim()
-    else body.push(line)
+    if (!m) {
+      // fischer 块里，形如 “H | OH” 的正文行就是一行投影
+      if (isFischer && line.includes('|')) rowLines.push(line)
+      else body.push(line)
+      continue
+    }
+    const key = m[1].toLowerCase()
+    if (key === 'row' || key === 'rows') rowLines.push(m[2])
+    else meta[key] = m[2].trim()
   }
+
+  // Fischer 投影：逐行 “左 | 右”；没有 rows 时退回楔形（阶段 2 再做自动推导）
+  let fischer = null
+  if (isFischer) {
+    const rows = rowLines
+      .map((line) => String(line).trim())
+      .filter(Boolean)
+      .map((line) => {
+        const [left, right] = line.split('|')
+        return { left: (left || '').trim(), right: (right || '').trim() }
+      })
+    fischer = {
+      rows,
+      top: String(meta.top || '').trim(),
+      bottom: String(meta.bottom || '').trim(),
+      chain: String(meta.chain || '').trim(),
+      wedges: /^(on|1|yes|true)$/i.test(String(meta.wedges || '').trim())
+    }
+  }
+  const style = isFischer ? 'fischer' : String(meta.style || '').trim().toLowerCase()
 
   let source = ''
   let conditions = cleanConditions(meta.condition || meta.conditions || '')
@@ -149,7 +178,9 @@ function parseBlock(kind, raw) {
     source,
     label: meta.label || meta.name || '',
     conditions,
-    reagents
+    reagents,
+    style: style || 'wedge',
+    fischer
   }
 }
 
@@ -385,6 +416,7 @@ function makeFigure(kind, raw) {
   fig.className = 'chem-figure'
   fig.dataset.kind = kind
   fig.dataset.source = info.source
+  fig.dataset.style = info.style || 'wedge'
 
   const canvas = document.createElement('div')
   canvas.className = 'chem-canvas'
@@ -405,6 +437,7 @@ function makeFigure(kind, raw) {
     c.textContent = info.conditions
     cap.appendChild(c)
   }
+  if (info.source) {
   const copy = document.createElement('button')
   copy.type = 'button'
   copy.className = 'chem-copy'
@@ -417,6 +450,7 @@ function makeFigure(kind, raw) {
     setTimeout(() => (copy.textContent = '复制 SMILES'), 1200)
   })
   cap.appendChild(copy)
+  }
   fig.appendChild(cap)
   return { fig, info }
 }
@@ -433,6 +467,223 @@ const PLACEHOLDER = /^(?:[-—–~·.。_]+|none|n\/a|null|无|空|不适用|无
 const cleanMeta = (s) => {
   const t = String(s || '').trim()
   return PLACEHOLDER.test(t) ? '' : t
+}
+
+/* ---------------- Fischer 投影（自绘 SVG） ----------------
+ * RDKit 没有 Fischer 布局，而且它的 draw 会重新规整方向，所以这里不依赖它：
+ * 投影是"约定画法"，按 rows（左 | 右）直接画，竖直链 + 横向键。
+ * 竖键朝后、横键朝前（IUPAC 约定）；wedges: on 时把横向键画成小楔形更醒目。
+ */
+// Fischer 用「一个单位」做网格：竖键（相邻碳之间、首尾到端基）与横键都等于 unit，
+// 这样横竖等长，看起来才是教科书那种方格网。
+const FISCHER_UNIT = 58
+const FISCHER_PAD = 12
+const FISCHER_CAP = 20
+
+/* 左侧基团要写成"连接原子靠右"的形式：
+ * NH2 → H2N、OH → HO、CH3 → H3C、CH2OH → HOCH2、COOH → HOOC、CHO → OHC …
+ * 表里没有的，退化成"连接原子（首个元素）移到末尾"的简单规则；
+ * 再不行就保留原样（至少键端和文字贴齐，不会出现悬空键）。
+ */
+const FISCHER_LEFT_FORM = new Map(
+  Object.entries({
+    H: 'H',
+    OH: 'HO',
+    O: 'O',
+    NH2: 'H2N',
+    NH: 'HN',
+    NO2: 'O2N',
+    SH: 'HS',
+    S: 'S',
+    CH3: 'H3C',
+    CH2OH: 'HOCH2',
+    CH2CH3: 'H3CH2C',
+    CHO: 'OHC',
+    COOH: 'HOOC',
+    COOCH3: 'H3COOC',
+    CONH2: 'H2NOC',
+    CN: 'NC',
+    OCH3: 'H3CO',
+    OC2H5: 'H5C2O',
+    SO3H: 'HO3S',
+    SO3Na: 'NaO3S',
+    PO3H2: 'H2O3P',
+    F: 'F',
+    Cl: 'Cl',
+    Br: 'Br',
+    I: 'I'
+  }).map(([k, v]) => [k.toUpperCase(), v])
+)
+
+function fischerLeftLabel(textRaw) {
+  const text = String(textRaw || '').trim()
+  if (!text) return ''
+  const hit = FISCHER_LEFT_FORM.get(text.toUpperCase())
+  if (hit) return hit
+  // 兜底：CH3 / NH2 这类「元素 + 氢数」的简单写法
+  const m = text.match(/^([A-Z][a-z]?)(\d*)H(\d*)$/)
+  if (m && !m[2] && m[3]) return `H${m[3]}${m[1]}`
+  const m2 = text.match(/^([A-Z][a-z]?)$/)
+  if (m2) return text
+  return text
+}
+
+// 这些是"连接原子写在末尾"的形式（HO、H2N、HOOC…），端基对齐方向要反过来
+const FISCHER_REVERSED = new Set(
+  ['HO', 'H2N', 'HN', 'H2NOC', 'H3C', 'HOCH2', 'H3CH2C', 'OHC', 'HOOC', 'H3COOC', 'H3CO', 'H5C2O', 'HO3S', 'NaO3S', 'H2O3P', 'O2N', 'HS', 'NC'].map((x) => x.toUpperCase())
+)
+
+/* 基团文字的下标/上标：模型和用户都只能打 "NH2"、"CH3"、"SO4^2-"，这里自动排版成
+ * NH₂ / CH₃ / SO₄²⁻。规则：
+ *  - 字母、括号、方括号、点：普通字号
+ *  - 数字：下标（水合物 "·5H2O" 里的系数保持普通字号）
+ *  - + / - / −：上标；"[Fe(CN)6]3-" 这种括号后的数字也按上标（电荷）
+ */
+const FISCHER_SUB = 9.5
+const FISCHER_SUB_DY = 3.2
+const FISCHER_SUP_DY = 4.2
+
+function chemFormulaMarkup(raw) {
+  const text = String(raw || '')
+  if (!text) return ''
+  let out = ''
+  let pending = 0 // 基线偏移量，下一次普通文字要抵消掉
+  const emit = (str) => {
+    if (!str) return
+    if (pending) {
+      out += `<tspan dy="${-pending}">${esc(str)}</tspan>`
+      pending = 0
+    } else out += esc(str)
+  }
+  let i = 0
+  let afterDot = false
+  let forceSuper = false
+  while (i < text.length) {
+    const ch = text[i]
+    if (/\d/.test(ch)) {
+      let num = ''
+      while (i < text.length && /\d/.test(text[i])) num += text[i++]
+      const isCharge = forceSuper || (/[+\-−]/.test(text[i] || '') && text.slice(0, i).trim().endsWith(']'))
+      forceSuper = false
+      if (afterDot) {
+        emit(num)
+        afterDot = false
+      } else if (isCharge) {
+        out += `<tspan dy="${-FISCHER_SUP_DY}" font-size="${FISCHER_SUB}">${esc(num)}</tspan>`
+        pending = -FISCHER_SUP_DY
+      } else {
+        out += `<tspan dy="${FISCHER_SUB_DY}" font-size="${FISCHER_SUB}">${esc(num)}</tspan>`
+        pending = FISCHER_SUB_DY
+      }
+      continue
+    }
+    if (ch === '+' || ch === '-' || ch === '−') {
+      out += `<tspan dy="${-FISCHER_SUP_DY}" font-size="${FISCHER_SUB}">${esc(ch)}</tspan>`
+      pending = -FISCHER_SUP_DY
+      i++
+      continue
+    }
+    if (ch === '^') {
+      forceSuper = true
+      i++
+      continue
+    }
+    if (ch === '·') {
+      emit('·')
+      afterDot = true
+      i++
+      continue
+    }
+    let word = ''
+    while (i < text.length && /[A-Za-z()\[\]*]/.test(text[i])) word += text[i++]
+    if (word) emit(word)
+    else {
+      emit(ch)
+      i++
+    }
+  }
+  return out
+}
+
+function fischerSvg(info) {
+  const f = info.fischer || {}
+  const rows = (Array.isArray(f.rows) ? f.rows : []).filter((r) => r && (r.left || r.right))
+  if (!rows.length) throw new Error('Fischer 需要 rows（每行「左 | 右」）')
+  const top = String(f.top || '').trim()
+  const bottom = String(f.bottom || '').trim()
+  const n = rows.length
+  const unit = FISCHER_UNIT
+  const y0 = FISCHER_PAD + (top ? FISCHER_CAP : 0) + unit // 第一个碳
+  const yLast = y0 + (n - 1) * unit
+  const chainTop = y0 - unit
+  const chainBottom = yLast + unit
+  const labelChars = Math.max(
+    ...rows.map((r) => Math.max(String(r.left || '').length, String(r.right || '').length)),
+    top.length,
+    bottom.length
+  )
+  const labelW = Math.min(120, labelChars * 9 + 16)
+  const half = unit
+  const width = Math.ceil(half * 2 + labelW * 2 + 16)
+  const height = Math.ceil(chainBottom + (bottom ? FISCHER_CAP + 8 : 0) + FISCHER_PAD)
+  const cx = Math.round(width / 2)
+  const parts = []
+  const line = (x1, y1, x2, y2, cls = 'chem-fischer-bond') =>
+    `<line class="${cls}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" />`
+  const wedge = (x1, y, dir) =>
+    `<polygon class="chem-fischer-wedge" points="${x1},${y - 2.6} ${x1},${y + 2.6} ${x1 + dir * half},${y + 5.4} ${x1 + dir * half},${y - 5.4}" />`
+
+  // 主链竖线：从端基处一直到另一端，长度正好是整数个 unit
+  parts.push(line(cx, chainTop, cx, chainBottom))
+  // 端基也要让"连接原子"对准竖线：正常写法（CH2OH/COOH/CHO，连接原子在首）左对齐到线，
+  // 反过来写的（HO/H2N/HOOC，连接原子在尾）右对齐到线。
+  const capAlign = (label) => (FISCHER_REVERSED.has(String(label).toUpperCase()) ? 'end' : 'start')
+  const capX = (label) => (capAlign(label) === 'end' ? cx + 5 : cx - 5)
+  if (top) parts.push(`<text class="chem-fischer-cap" x="${capX(top)}" y="${chainTop - 5}" text-anchor="${capAlign(top)}">${chemFormulaMarkup(top)}</text>`)
+  if (bottom) parts.push(`<text class="chem-fischer-cap" x="${capX(bottom)}" y="${chainBottom + 15}" text-anchor="${capAlign(bottom)}">${chemFormulaMarkup(bottom)}</text>`)
+
+  rows.forEach((row, i) => {
+    const y = y0 + i * unit
+    if (f.wedges) {
+      parts.push(wedge(cx, y, -1))
+      parts.push(wedge(cx, y, 1))
+    } else {
+      parts.push(line(cx - half, y, cx, y))
+      parts.push(line(cx, y, cx + half, y))
+    }
+    // 键必须顶到"成键的那个原子"上：左侧基团写成反序（NH2 → H2N），
+    // 让连接原子紧贴键端；文字锚点只留 2px 视觉间隙，不再空出 8px。
+    if (row.left) {
+      parts.push(`<text class="chem-fischer-text" x="${cx - half}" y="${y + 5}" text-anchor="end">${chemFormulaMarkup(fischerLeftLabel(row.left))}</text>`)
+    }
+    if (row.right) {
+      parts.push(`<text class="chem-fischer-text" x="${cx + half}" y="${y + 5}" text-anchor="start">${chemFormulaMarkup(row.right)}</text>`)
+    }
+  })
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" class="chem-fischer" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${esc(info.label || 'Fischer 投影')}">
+    <style>
+      .chem-fischer{color:#263140}
+      .chem-fischer-bond{stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
+      .chem-fischer-wedge{fill:currentColor;opacity:.9}
+      .chem-fischer-text{fill:currentColor;font-size:13px;font-family:inherit}
+      .chem-fischer-cap{fill:currentColor;font-size:13px;font-weight:600;font-family:inherit}
+    </style>
+    ${parts.join('\n    ')}
+  </svg>`
+  return { svg, w: width, h: height }
+}
+
+async function drawFischer(fig, info) {
+  const { svg, w } = fischerSvg(info)
+  const canvas = fig.querySelector('.chem-canvas')
+  canvas.innerHTML = svg
+  const el = canvas.querySelector('svg')
+  el.style.width = Math.min(w, 420) + 'px'
+  el.style.height = 'auto'
+  el.style.maxWidth = '100%'
+  fig.dataset.state = 'done'
+  fig.dataset.style = 'fischer'
 }
 
 async function drawSingle(fig, info, source) {
@@ -498,6 +749,21 @@ async function drawReaction(fig, info, r) {
 async function draw(fig, kind, info) {
   const canvas = fig.querySelector('.chem-canvas')
   try {
+    if (kind === 'fischer' || info.style === 'fischer') {
+      try {
+        return await drawFischer(fig, info)
+      } catch (e) {
+        // 投影数据不全时回退楔形（有 SMILES 才可能）
+        if (!info.source) throw e
+        fig.dataset.style = 'wedge'
+        const note = document.createElement('div')
+        note.className = 'chem-error'
+        note.textContent = '投影数据不完整，已改用楔形式显示'
+        await drawSingle(fig, info, info.source)
+        fig.querySelector('.chem-canvas')?.appendChild(note)
+        return
+      }
+    }
     if (kind === 'reaction') {
       const src = String(info.source || '')
       // 没有 > 的「反应式」其实只是一个分子（模型标错了块类型）
@@ -532,13 +798,13 @@ export function enhanceChemBlocks(root) {
   for (const pre of pres) {
     const code = pre.querySelector('code')
     const lang = (code.className.match(/(?:language|lang)-([\w+#.-]+)/) || [])[1] || ''
-    if (lang !== 'smiles' && lang !== 'reaction') continue
+    if (lang !== 'smiles' && lang !== 'reaction' && lang !== 'fischer') continue
     const raw = code.textContent || ''
     if (!raw.trim()) continue
     // 只有 label:/conditions:、没有 SMILES 的空块：保留原代码块，
     // 不要交给 RDKit（否则会渲染出一个空分子，报“结构图为空”——v147 用户报过）
     const probe = parseBlock(lang, raw)
-    if (!probe.source || !probe.source.trim()) continue
+    if (lang !== 'fischer' && (!probe.source || !probe.source.trim())) continue
     const { fig, info } = makeFigure(lang, raw)
     fig.dataset.state = 'rendering'
     pre.replaceWith(fig)

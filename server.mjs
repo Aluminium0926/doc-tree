@@ -12,7 +12,7 @@ import { json } from './lib/http/respond.mjs'
 import { BadRequest } from './lib/ids.mjs'
 import { state, usage, setFlags, setConfig, setServerVersion } from './lib/routes/state.mjs'
 import { importDoc, getDoc, hideDoc, restoreDoc, purgeDoc, getFile, exportDoc } from './lib/routes/docs.mjs'
-import { createGroup, updateGroup, dissolveGroup } from './lib/routes/groups.mjs'
+import { createGroup, updateGroup, dissolveGroup, mergeGroups } from './lib/routes/groups.mjs'
 import { ask, resume, setInstruction, removeInstruction, setHighlights, deleteNode } from './lib/routes/ask.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -99,6 +99,7 @@ router
   .post('/api/group', createGroup)
   .post('/api/group/update', updateGroup)
   .post('/api/group/dissolve', dissolveGroup)
+  .post('/api/group/merge', mergeGroups)
   .post('/api/node/delete', deleteNode)
   .post('/api/ask', ask)
   .post('/api/ask/resume', resume)

@@ -19,6 +19,7 @@ process.env.HOST = '127.0.0.1'
 const API = `http://127.0.0.1:${PORT}`
 const MOCK = `http://127.0.0.1:${MOCK_PORT}`
 const CLIENT = { 'x-doctree-client': 'test-suite' }
+const BASE = `http://127.0.0.1:${PORT}`
 
 let pass = 0
 const fails = []
@@ -336,7 +337,27 @@ console.log('\n=== 7. 树 / 分组 / 导出 / 高亮 / 指令 ===')
   ok('组出现在 state 里', st.json.groups.some((x) => x.id === g.json.group.id))
   const upd = await post('/api/group/update', { id: g.json.group.id, name: '改名了' })
   eq('改组名 200', upd.status, 200)
-  const dis = await post('/api/group/dissolve', { id: g.json.group.id })
+  // 合并分组：再建一个组，把「测试组」并进去
+  const g2docs = []
+  for (const nm of ['merge-a.txt', 'merge-b.txt']) {
+    const r = await fetch(`${BASE}/api/import`, {
+      method: 'POST',
+      headers: { ...CLIENT, 'x-filename': nm, 'content-type': 'text/plain' },
+      body: '合并测试内容。\n'.repeat(2)
+    })
+    g2docs.push((await r.json()).doc.id)
+  }
+  const g2 = await post('/api/group', { name: '另一组', docIds: g2docs })
+  eq('建第二个组 200', g2.status, 200)
+  const merge = await post('/api/group/merge', { from: g.json.group.id, to: g2.json.group.id })
+  eq('合并组 200', merge.status, 200)
+  const mergedDocIds = merge.json.group?.docIds || []
+  ok('合并后文档并集', g2docs.every((d) => mergedDocIds.includes(d)) && [docA, docB].every((d) => mergedDocIds.includes(d)), JSON.stringify(mergedDocIds))
+  const st2 = await get('/api/state')
+  ok('合并后只剩目标组', st2.json.groups.length === 1 && st2.json.groups[0].id === g2.json.group.id, JSON.stringify(st2.json.groups.map((x) => x.id)))
+  const mergeSelf = await post('/api/group/merge', { from: g2.json.group.id, to: g2.json.group.id })
+  eq('不能合并到自身 400', mergeSelf.status, 400)
+  const dis = await post('/api/group/dissolve', { id: g2.json.group.id })
   eq('解散组 200', dis.status, 200)
 
   const ask2 = await sse('/api/ask', { docId: docA, question: '导出测试', anchor: { kind: 'doc', page: 1, quote: '' } })
