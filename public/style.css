@@ -1326,3 +1326,6 @@ button.danger:hover { background: #971a10; border-color: #971a10; color: #fff; }
 .composer-foot #btn-image svg,
 .composer-foot #btn-instr svg { width: 21px; height: 21px; } /* 34px 按钮里占 ~62%，比之前大 25% */
 .btn-image-txt { display: none; } /* 只留图形 */
+
+/* Fischer 投影：SVG 居中，窄屏按比例缩 */
+.chem-canvas svg.chem-fischer { display: block; margin: 2px auto 6px; max-width: 100%; height: auto; }

@@ -1,0 +1,42 @@
+name: test
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # 只跑能在 Windows 上稳定复现的两套：API（自带假模型）+ UI（真实 Chrome）
+  api-ui:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 语法检查
+        shell: pwsh
+        run: |
+          node --check server.mjs
+          node --check public/app.js
+          node --check public/chem.js
+          node --check lib/services/ask.mjs
+          node --check desktop/main.cjs
+
+      - name: API 测试
+        run: npm run test:api
+
+      - name: UI 测试（本机 Chrome）
+        run: npm run test:ui
+
+      # Electron 验收需要真实窗口 + CDP，CI 上不稳定，留在本机手动跑：
+      #   DocTree.exe --remote-debugging-port=9240
+      #   CDP_PORT=9240 node scripts/test-electron.mjs

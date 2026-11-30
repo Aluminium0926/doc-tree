@@ -30,15 +30,20 @@ function patch(file, fn) {
 
 let changed = 0
 if (patch('package.json', (s) => s.replace(/"version":\s*"[^"]+"/, `"version": "${version}"`))) changed++
-if (
-  patch('public/app.js', (s) =>
-    s
-      .replace(/const UI_VERSION = '[^']+'/, `const UI_VERSION = '${ui}'`)
-      .replace(/const APP_VERSION = '[^']+'/, `const APP_VERSION = '${version}'`)
-      .replace(/chem\.js\?v=[\d.]+/g, `chem.js?v=${version}`)
+// v172 起版本常量搬到了 modules/state.js；两个文件都覆盖（存在才改）
+const versionFiles = ['public/app.js', 'public/modules/state.js']
+for (const file of versionFiles) {
+  if (!fs.existsSync(path.join(ROOT, file))) continue
+  if (
+    patch(file, (s) =>
+      s
+        .replace(/const UI_VERSION = '[^']+'/, `const UI_VERSION = '${ui}'`)
+        .replace(/const APP_VERSION = '[^']+'/, `const APP_VERSION = '${version}'`)
+        .replace(/chem\.js\?v=[\d.]+/g, `chem.js?v=${version}`)
+    )
   )
-)
-  changed++
+    changed++
+}
 if (
   patch('public/index.html', (s) =>
     s.replace(/(style\.css\?v=)\d+/g, `$1${bust}`).replace(/(app\.js\?v=)\d+/g, `$1${bust}`)

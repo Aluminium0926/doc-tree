@@ -123,7 +123,7 @@ await sleep(2000)
 console.log('\n=== 1. 加载 / 版本 ===')
 {
   const pkg = JSON.parse(await fsp.readFile(path.join(ROOT, 'package.json'), 'utf8'))
-  const js = await (await fetch(`${BASE}/app.js`)).text()
+  const js = (await (await fetch(`${BASE}/app.js`)).text()) + (await (await fetch(`${BASE}/modules/state.js`)).text())
   ok('UI_VERSION 与 APP_VERSION 一致', js.includes(`const APP_VERSION = '${pkg.version}'`), pkg.version)
   const st = await (await fetch(`${BASE}/api/state`)).json()
   ok('服务端版本一致', st.serverVersion === pkg.version, st.serverVersion)
@@ -804,6 +804,185 @@ console.log('\n=== 4.5 化学：真 RDKit 渲染 / 不再裁剪 / 部分失败�
     return f ? { cond: Boolean(f.querySelector('.chem-cond-arrow')), text: f.textContent.replace(/\s+/g, ' ').slice(0, 60) } : { missing: true }
   })
   ok('占位条件“-”不渲染', placeholder && placeholder.cond === false, JSON.stringify(placeholder))
+}
+
+console.log('\n=== 4.7 Fischer 投影 / 楔形兼容 ===')
+{
+  const fisher = await page.evaluate(async () => {
+    const mod = await import('/chem.js')
+    const host = document.createElement('div')
+    host.id = 'chem-fischer'
+    host.style.width = '520px'
+    const pre = document.createElement('pre')
+    const code = document.createElement('code')
+    code.className = 'language-fischer'
+    code.textContent = [
+      'label: D-glucose',
+      'smiles: OC[C@@H](O)[C@@H](O)[C@H](O)[C@H](O)C=O',
+      'top: CH2OH',
+      'bottom: CHO',
+      'H | OH',
+      'HO | H',
+      'H | OH',
+      'H | OH'
+    ].join('\n')
+    pre.appendChild(code)
+    host.appendChild(pre)
+    document.body.appendChild(host)
+    mod.enhanceChemBlocks(host)
+    await new Promise((r) => setTimeout(r, 1500))
+    const f = host.querySelector('.chem-figure')
+    const svg = f?.querySelector('svg')
+    if (!svg) return { missing: true, state: f?.dataset.state }
+    const lines = [...svg.querySelectorAll('.chem-fischer-bond')]
+    const vertical = lines.filter((l) => Math.abs(+l.getAttribute('x1') - +l.getAttribute('x2')) < 0.5)
+    const horizontal = lines.filter((l) => Math.abs(+l.getAttribute('y1') - +l.getAttribute('y2')) < 0.5)
+const vert = vertical[0]
+    const vertLen = vert ? Math.abs(+vert.getAttribute('y2') - +vert.getAttribute('y1')) : 0
+    const horizLen = horizontal[0] ? Math.abs(+horizontal[0].getAttribute('x2') - +horizontal[0].getAttribute('x1')) : 0
+    const rows = [...svg.querySelectorAll('.chem-fischer-text')].map((t) => t.textContent)
+    const caps = [...svg.querySelectorAll('.chem-fischer-cap')].map((t) => t.textContent)
+    const ink = getComputedStyle(svg).color
+    return {
+      state: f.dataset.state,
+      style: f.dataset.style,
+      isFischer: svg.classList.contains('chem-fischer'),
+      vertical: vertical.length,
+      horizontal: horizontal.length,
+      rows,
+      caps,
+      vertLen,
+      horizLen,
+      rowCount: 4,
+      ink,
+      w: Math.round(svg.getBoundingClientRect().width),
+      copyBtn: Boolean(f.querySelector('.chem-copy'))
+    }
+  })
+  ok('Fischer：渲染成功', fisher && !fisher.missing && fisher.state === 'done', JSON.stringify(fisher))
+  ok('Fischer：style=fischer 且是自绘 SVG', fisher?.style === 'fischer' && fisher?.isFischer === true, JSON.stringify(fisher))
+  ok('Fischer：一条竖链 + 每行两条横键', fisher?.vertical === 1 && fisher?.horizontal === 8, JSON.stringify(fisher))
+ok('Fischer：上下端基团正确', (fisher?.caps || []).join(',') === 'CH2OH,CHO', (fisher?.caps || []).join(','))
+  // 端基的"连接原子"要对准竖线：CH2OH/CHO 的连接原子在首字母，文字左边缘应贴着竖线
+  {
+    const capAlign = await page.evaluate(() => {
+      const svg = document.querySelector('#chem-fischer svg')
+      if (!svg) return null
+      const line = [...svg.querySelectorAll('.chem-fischer-bond')].find((l) => Math.abs(+l.getAttribute('x1') - +l.getAttribute('x2')) < 0.5)
+      const lineX = line ? +line.getAttribute('x1') : 0
+      const caps = [...svg.querySelectorAll('.chem-fischer-cap')].map((c) => {
+        const b = c.getBBox()
+        return { text: c.textContent, left: Math.round(b.x), right: Math.round(b.x + b.width) }
+      })
+      return { lineX: Math.round(lineX), caps }
+    })
+    const dTop = Math.abs((capAlign?.caps?.[0]?.left || 0) - (capAlign?.lineX || 0))
+    const dBottom = Math.abs((capAlign?.caps?.[1]?.left || 0) - (capAlign?.lineX || 0))
+    ok('Fischer：端基连接原子对准竖线（≤10px）', dTop <= 10 && dBottom <= 10, JSON.stringify(capAlign))
+  }
+
+  // 自动上下标：CH2OH 的 2、NH2 的 2 都应该是下标；SO4^2- 的 2- 是上标
+  const marks = await page.evaluate(async () => {
+    const svg = document.querySelector('#chem-fischer svg')
+    const tspans = [...(svg?.querySelectorAll('tspan') || [])].map((t) => ({
+      text: t.textContent,
+      dy: t.getAttribute('dy'),
+      size: t.getAttribute('font-size')
+    }))
+    const host = document.createElement('div')
+    host.id = 'chem-fischer-charge'
+    host.style.width = '520px'
+    const pre = document.createElement('pre')
+    const code = document.createElement('code')
+    code.className = 'language-fischer'
+    code.textContent = 'label: 电荷\nsmiles: CCO\ntop: SO4^2-\nbottom: CuSO4·5H2O\nNH3+ | COO-'
+    pre.appendChild(code)
+    host.appendChild(pre)
+    document.body.appendChild(host)
+    const mod = await import('/chem.js')
+    mod.enhanceChemBlocks(host)
+    await new Promise((r) => setTimeout(r, 1500))
+    const svg2 = host.querySelector('svg.chem-fischer')
+    const t2 = [...(svg2?.querySelectorAll('tspan') || [])].map((t) => ({
+      text: t.textContent,
+      dy: t.getAttribute('dy'),
+      size: t.getAttribute('font-size')
+    }))
+    return { tspans, t2, labelTexts: [...(svg2?.querySelectorAll('text') || [])].map((x) => x.textContent) }
+  })
+  ok('Fischer：CH2OH 的 2 渲染为下标', marks.tspans.some((s) => s.text === '2' && s.dy === '3.2' && s.size === '9.5'), JSON.stringify(marks.tspans.slice(0, 6)))
+  ok('Fischer：SO4^2- 的 2 与 - 是上标', marks.t2.filter((s) => s.dy === '-4.2').length >= 2, JSON.stringify(marks.t2.slice(0, 8)))
+  ok('Fischer：水合物 ·5 不当下标', marks.labelTexts.includes('CuSO4·5H2O') && !marks.t2.some((s) => s.text === '5' && s.dy === '3.2'), JSON.stringify(marks.labelTexts))
+ok('Fischer：四行左右基团都在', (fisher?.rows || []).length === 8, (fisher?.rows || []).join(','))
+  // 横竖等长：竖线总长 / (行数+1) 应等于横键长度
+  const unitV = (fisher?.vertLen || 0) / ((fisher?.rowCount || 4) + 1)
+  ok('Fischer：横键与竖键等长（±1px）', Math.abs(unitV - (fisher?.horizLen || 0)) <= 1, `竖单位=${unitV} 横=${fisher?.horizLen}`)
+  ok('Fischer：墨色是深色（白卡片上可读）', /rgb\(3[0-9], |rgb\(2[0-9], /i.test(fisher?.ink || ''), fisher?.ink)
+  ok('Fischer：仍带复制 SMILES', fisher?.copyBtn === true)
+
+  // 没给 rows：回退楔形，不报错
+  const fallback = await page.evaluate(async () => {
+    const mod = await import('/chem.js')
+    const host = document.createElement('div')
+    host.id = 'chem-fischer-fb'
+    host.style.width = '520px'
+    const pre = document.createElement('pre')
+    const code = document.createElement('code')
+    code.className = 'language-fischer'
+    code.textContent = 'label: 回退测试\nsmiles: C[C@@H](N)C(=O)O'
+    pre.appendChild(code)
+    host.appendChild(pre)
+    document.body.appendChild(host)
+    mod.enhanceChemBlocks(host)
+    await new Promise((r) => setTimeout(r, 2500))
+    const f = host.querySelector('.chem-figure')
+    const svg = f?.querySelector('svg')
+    return {
+      state: f?.dataset.state,
+      style: f?.dataset.style,
+      isFischer: Boolean(svg?.classList.contains('chem-fischer')),
+      hasWedgeSvg: Boolean(svg && !svg.classList.contains('chem-fischer')),
+      note: f?.querySelector('.chem-error')?.textContent || ''
+    }
+  })
+  ok('Fischer 缺 rows：回退楔形且不报错', fallback?.style === 'wedge' && fallback?.hasWedgeSvg === true, JSON.stringify(fallback))
+  ok('Fischer 缺 rows：提示已改用楔形式', String(fallback?.note || '').includes('楔形式'), fallback?.note)
+
+  // 基团朝向：左侧要写成连接原子靠右（NH2 → H2N），且键端要贴住文字
+  const oriented = await page.evaluate(async () => {
+    const mod = await import('/chem.js')
+    const host = document.createElement('div')
+    host.id = 'chem-fischer-orient'
+    host.style.width = '520px'
+    const pre = document.createElement('pre')
+    const code = document.createElement('code')
+    code.className = 'language-fischer'
+    code.textContent = 'label: L-alanine\nsmiles: C[C@H](N)C(=O)O\ntop: COOH\nbottom: CH3\nNH2 | H'
+    pre.appendChild(code)
+    host.appendChild(pre)
+    document.body.appendChild(host)
+    mod.enhanceChemBlocks(host)
+    await new Promise((r) => setTimeout(r, 1500))
+    const svg = host.querySelector('svg')
+    if (!svg) return { missing: true }
+    const texts = [...svg.querySelectorAll('.chem-fischer-text')]
+    const leftText = texts[0]
+    const leftBond = [...svg.querySelectorAll('.chem-fischer-bond')].find(
+      (l) => Math.abs(+l.getAttribute('y1') - +l.getAttribute('y2')) < 0.5 && +l.getAttribute('x1') < +l.getAttribute('x2')
+    )
+    const tb = leftText?.getBBox()
+    const bondEnd = leftBond ? +leftBond.getAttribute('x1') : 0
+    const textRight = tb ? tb.x + tb.width : 0
+    return {
+      labels: texts.map((t) => t.textContent),
+      leftIsReversed: texts[0]?.textContent === 'H2N',
+      rightIsNormal: texts[1]?.textContent === 'H',
+      gap: tb ? Math.round(textRight - bondEnd) : null
+    }
+  })
+  ok('Fischer：左侧 NH2 自动写成 H2N', oriented?.leftIsReversed === true, JSON.stringify(oriented))
+  ok('Fischer：右侧基团保持正常写法', oriented?.rightIsNormal === true, JSON.stringify(oriented))
+  ok('Fischer：键端贴住基团文字（间隙 ≤2px）', oriented?.gap !== null && Math.abs(oriented.gap) <= 2, 'gap=' + oriented?.gap)
 }
 
 console.log('\n=== 4.6 单分子朝向 / 空间利用率 ===')

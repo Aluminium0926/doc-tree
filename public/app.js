@@ -1,54 +1,20 @@
-import { enhanceChemBlocks } from './chem.js?v=1.0.61'
+import { enhanceChemBlocks } from './chem.js?v=1.0.66'
 import { $, esc, trunc, formatTokens, usageLine } from './modules/util.js'
 import { renderMarkdown, enhanceCodeBlocks } from './modules/markdown.js'
 import { apiFetch, apiJson, apiStream, uploadFile, fileUrl, exportUrl } from './modules/api.js'
 import { readSSE } from './modules/sse.js'
+import { S, EFFORT_IDS, EFFORT_LABELS, UI_VERSION, APP_VERSION, RELEASES_API, RELEASES_PAGE } from './modules/state.js'
+import { toast, setStatus, uiConfirm, confirmRemove, updateChip, paintRange, readImageForAsk, autoGrowComposer } from './modules/ui.js'
+import { openSearch, closeSearch, bindSearch, setSearchDeps } from './modules/search.js'
+import { renderTree, appendNodeEl, refreshNodeEl, syncTreeMeta, locate, syncTreeGap, setTreeDeps } from './modules/tree.js'
 
 // 静态资源基址：兼容「根路径」和「子路径部署」（如 GitHub Pages /doc-tree/）
 const VENDOR = new URL('./vendor/', import.meta.url).href
 
-const EFFORT_IDS = ['low', 'high', 'max']
-const EFFORT_LABELS = ['轻', '标准', '深度']
-const UI_VERSION = 'v171'
-const APP_VERSION = '1.0.61'
-const RELEASES_API = 'https://api.github.com/repos/Aluminium0926/doc-tree/releases?per_page=30'
-const RELEASES_PAGE = 'https://github.com/Aluminium0926/doc-tree/releases'
-console.log('[DocTree] UI', UI_VERSION)
+// search 模块只依赖 gotoPage（函数声明已提升）
+setSearchDeps({ gotoPage })
+setTreeDeps({ resumeNode, currentPage, gotoPage })
 
-const S = {
-  cfg: null,
-  docs: [],
-  groups: [],
-  groupTarget: null,
-  instrMode: false,
-  webSearch: false,
-  abort: null,
-  selecting: false,
-  selected: new Set(),
-  collapsedGroups: new Set(JSON.parse(localStorage.getItem('dt:collapsedGroups') || '[]')),
-  doc: null,
-  views: (() => { try { return JSON.parse(localStorage.getItem('dt:views') || '{}') || {} } catch { return {} } })(),
-  tree: { nodes: {} },
-  pdfjs: null,
-  pdf: null,
-  baseScale: 1,
-  zoom: Number(localStorage.getItem('dt:zoom') || 1),
-  collapsed: new Set(),
-  pendingAnchor: null,
-  pendingParent: null,
-  pendingShot: null,
-  shotMode: false,
-  busy: false,
-  rotation: 0,
-  hlMode: false,
-  eraser: false,
-  hlColor: '#ffe066',
-  highlights: [],
-  hlSaveTimer: 0,
-  searchQ: '',
-  matches: [],
-  matchIdx: -1
-}
 
 let refitTimer = 0
 let resizeTimer = 0
@@ -281,22 +247,8 @@ function currentCols() {
     .map((v) => parseFloat(v))
 }
 
-// 滑杆填充比例（到头时填满，不留空）
-function paintRange(el) {
-  if (!el) return
-  const min = Number(el.min || 0)
-  const max = Number(el.max || 100)
-  const v = Number(el.value)
-  el.style.setProperty('--pct', ((v - min) / (max - min)) * 100 + '%')
-}
 
 // 追问树底部留白 = 输入框高度，保证最后一行（含操作按钮）不被悬浮卡片挡住
-function syncTreeGap() {
-  const c = $('#composer')
-  const t = $('#tree')
-  if (!c || !t) return
-  t.style.paddingBottom = `${Math.round(c.offsetHeight + 28)}px`
-}
 
 function bindResizers() {
   const rightStrips = [$('#resizer-in')].filter(Boolean)
@@ -510,77 +462,9 @@ async function loadState() {
  * 为什么不用原生 confirm：Electron 里原生模态框会打断渲染进程的输入法上下文，
  * 关掉之后中文输入法就上不了屏（能粘贴、能删字，就是打不进汉字）。
  * 应用内模态框没有这个问题，顺便还能跟整体样式统一。 */
-function uiConfirm(text, { title = '确认', okText = '确定', danger = true } = {}) {
-  const m = $('#confirm')
-  if (!m) return Promise.resolve(window.confirm(text))
-  $('#confirm-title').textContent = title
-  $('#confirm-text').textContent = text
-  const ok = $('#confirm-ok')
-  const cancel = $('#confirm-cancel')
-  ok.textContent = okText
-  ok.classList.toggle('danger', danger)
-  m.hidden = false
-  ok.focus()
-  return new Promise((resolve) => {
-    const done = (v) => {
-      m.hidden = true
-      ok.removeEventListener('click', onOk)
-      cancel.removeEventListener('click', onCancel)
-      m.removeEventListener('click', onBackdrop)
-      document.removeEventListener('keydown', onKey)
-      // 弹窗关闭后把焦点交还输入框（同时重建一次输入上下文）
-      resolve(v)
-    }
-    const onOk = () => done(true)
-    const onCancel = () => done(false)
-    const onBackdrop = (e) => {
-      if (e.target === m) done(false)
-    }
-    const onKey = (e) => {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        done(false)
-      } else if (e.key === 'Enter' && document.activeElement !== cancel) {
-        e.preventDefault()
-        done(true)
-      }
-    }
-    ok.addEventListener('click', onOk)
-    cancel.addEventListener('click', onCancel)
-    m.addEventListener('click', onBackdrop)
-    document.addEventListener('keydown', onKey)
-  })
-}
 
 const NO_ASK_REMOVE = 'dt:noAskRemove'
 
-function confirmRemove(title) {
-  if (localStorage.getItem(NO_ASK_REMOVE) === '1') return Promise.resolve(true)
-  const m = $('#ask')
-  if (!m) return uiConfirm(`把《${title}》移出列表？`, { title: '移出列表', okText: '移出' })
-  $('#ask-text').textContent = `把《${title}》移出列表？\n提问树和对话会保留，下次导入同一份文件即可恢复。`
-  $('#ask-never').checked = false
-  m.hidden = false
-  return new Promise((resolve) => {
-    const done = (ok) => {
-      m.hidden = true
-      $('#ask-ok').removeEventListener('click', onOk)
-      $('#ask-cancel').removeEventListener('click', onCancel)
-      m.removeEventListener('click', onBackdrop)
-      document.removeEventListener('keydown', onKey)
-      if (ok && $('#ask-never').checked) localStorage.setItem(NO_ASK_REMOVE, '1')
-      resolve(ok)
-    }
-    const onOk = () => done(true)
-    const onCancel = () => done(false)
-    const onBackdrop = (e) => { if (e.target === m) done(false) }
-    const onKey = (e) => { if (e.key === 'Escape') done(false) }
-    $('#ask-ok').addEventListener('click', onOk)
-    $('#ask-cancel').addEventListener('click', onCancel)
-    m.addEventListener('click', onBackdrop)
-    document.addEventListener('keydown', onKey)
-  })
-}
 /* ================= 左侧文档库 ================= */
 function docRow(d, inGroup) {
   const el = document.createElement('div')
@@ -1564,248 +1448,6 @@ function hideFloat() {
   $('#float-menu').hidden = true
 }
 
-/* ================= 追问树 ================= */
-function renderTree({ preserve = true } = {}) {
-  const treeRoot = $('#tree')
-  const prevTop = treeRoot ? treeRoot.scrollTop : 0
-  const prevLeft = treeRoot ? treeRoot.scrollLeft : 0
-  const g = (S.groups || []).find((x) => (x.docIds || []).includes(S.doc?.id))
-  const tag = $('#tree-group')
-  if (tag) {
-    tag.hidden = !g
-    tag.textContent = g ? g.name : ''
-  }
-  const nodes = Object.values(S.tree.nodes || {})
-  $('#node-count').textContent = nodes.length ? `(${nodes.length})` : ''
-  const locate = $('#btn-locate')
-  if (locate) locate.hidden = !nodes.length
-  const root = $('#tree')
-  root.innerHTML = ''
-  if (!nodes.length) {
-    root.innerHTML = '<div class="tree-empty">还没有追问。<br>在文档里选中一段文字试试。</div>'
-    return
-  }
-  const kids = new Map()
-  for (const n of nodes) {
-    const k = n.parentId && S.tree.nodes[n.parentId] ? n.parentId : 'root'
-    if (!kids.has(k)) kids.set(k, [])
-    kids.get(k).push(n)
-  }
-  for (const arr of kids.values()) arr.sort((a, b) => a.createdAt - b.createdAt)
-
-  const build = (parent, depth) => {
-    const arr = kids.get(parent) || []
-    for (const n of arr) root.appendChild(nodeEl(n, depth, kids))
-  }
-  build('root', 0)
-  syncTreeGap()
-  if (preserve) {
-    requestAnimationFrame(() => {
-      if (!treeRoot || !S.doc) return
-      treeRoot.scrollTop = prevTop
-      treeRoot.scrollLeft = prevLeft
-    })
-  }
-}
-
-/* ---------- 增量更新：提问流式返回时只动一个节点，不再整棵树重建 ---------- */
-function kidsMap() {
-  const kids = new Map()
-  for (const n of Object.values(S.tree.nodes || {})) {
-    const k = n.parentId && S.tree.nodes[n.parentId] ? n.parentId : 'root'
-    if (!kids.has(k)) kids.set(k, [])
-    kids.get(k).push(n)
-  }
-  for (const arr of kids.values()) arr.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
-  return kids
-}
-
-function nodeDepth(id) {
-  let d = 0
-  let cur = S.tree.nodes[id]
-  while (cur && cur.parentId && S.tree.nodes[cur.parentId] && d < 40) {
-    d++
-    cur = S.tree.nodes[cur.parentId]
-  }
-  return d
-}
-
-function syncTreeMeta() {
-  const nodes = Object.values(S.tree.nodes || {})
-  const count = $('#node-count')
-  if (count) count.textContent = nodes.length ? `(${nodes.length})` : ''
-  const locate = $('#btn-locate')
-  if (locate) locate.hidden = !nodes.length
-  if (!nodes.length) {
-    const root = $('#tree')
-    if (root) root.innerHTML = '<div class="tree-empty">还没有追问。<br>在文档里选中一段文字试试。</div>'
-  }
-  syncTreeGap()
-}
-
-function appendNodeEl(n) {
-  const root = $('#tree')
-  if (!root) return
-  const kids = kidsMap()
-  const el = nodeEl(n, nodeDepth(n.id), kids)
-  if (!n.parentId) {
-    if (!root.querySelector('.node')) root.innerHTML = ''
-    root.appendChild(el)
-  } else {
-    const parentEl = document.querySelector(`.node[data-id="${n.parentId}"]`)
-    if (!parentEl) return renderTree()
-    let box = parentEl.querySelector(':scope > .children')
-    if (!box) {
-      box = document.createElement('div')
-      box.className = 'children'
-      parentEl.appendChild(box)
-    }
-    box.appendChild(el)
-  }
-  syncTreeMeta()
-}
-
-function refreshNodeEl(n) {
-  const el = document.querySelector(`.node[data-id="${n.id}"]`)
-  if (!el) return renderTree()
-  el.replaceWith(nodeEl(n, nodeDepth(n.id), kidsMap()))
-  syncTreeMeta()
-}
-
-function nodeEl(n, depth, kids) {
-  const hasKids = (kids.get(n.id) || []).length > 0
-  const el = document.createElement('div')
-  el.className = 'node' + (S.collapsed.has(n.id) ? ' collapsed' : '')
-  el.dataset.id = n.id
-  el.dataset.depth = depth
-
-  const card = document.createElement('div')
-  card.className = 'node-card'
-
-  const top = document.createElement('div')
-  top.className = 'node-top'
-  if (n.anchor?.kind === 'answer') {
-    top.innerHTML = `<span class="quote">「${esc(trunc(n.anchor.quote, 40))}」</span><span class="page-tag alt">追问</span>`
-  } else if (n.anchor?.quote) {
-    top.innerHTML = `<span class="quote" title="点击定位原文">「${esc(trunc(n.anchor.quote, 40))}」</span>` +
-      (n.anchor.page ? `<span class="page-tag">P${n.anchor.page}</span>` : '')
-  } else {
-    top.innerHTML = `<span class="page-tag">全文</span>`
-  }
-  if (hasKids) {
-    const c = document.createElement('button')
-    c.className = 'collapse'
-    c.textContent = S.collapsed.has(n.id) ? '▸' : '▾'
-    c.addEventListener('click', () => {
-      if (S.collapsed.has(n.id)) S.collapsed.delete(n.id)
-      else S.collapsed.add(n.id)
-      renderTree()
-    })
-    top.appendChild(c)
-  }
-  card.appendChild(top)
-
-  const q = document.createElement('div')
-  q.className = 'node-q'
-  q.textContent = n.question || '（无问题）'
-  card.appendChild(q)
-
-  if (n.reasoning) {
-    const th = document.createElement('details')
-    th.className = 'think'
-    th.innerHTML = `<summary>思考过程 · ${n.reasoning.length} 字</summary><pre>${esc(n.reasoning)}</pre>`
-    card.appendChild(th)
-  }
-
-  const ans = document.createElement('div')
-  ans.className = 'answer markdown' + (n.status === 'streaming' ? ' streaming' : '')
-  ans.innerHTML = renderMarkdown(n.answer || '')
-  enhanceChemBlocks(ans)
-  enhanceCodeBlocks(ans)
-  card.appendChild(ans)
-
-  const acts = document.createElement('div')
-  acts.className = 'node-actions'
-  acts.innerHTML = (n.stopped ? '<button data-act="resume">继续</button>' : '') + `<button data-act="again">追问</button><button data-act="copy">复制</button><button data-act="del">删除</button>`
-  acts.querySelector('[data-act="resume"]')?.addEventListener('click', () => resumeNode(n.id))
-  acts.querySelector('[data-act="again"]').addEventListener('click', () => {
-    S.pendingParent = n.id
-    S.pendingAnchor = { kind: 'answer', nodeId: n.id, quote: '', page: n.anchor?.page || currentPage() }
-    updateChip()
-  })
-  acts.querySelector('[data-act="copy"]').addEventListener('click', async () => {
-    await navigator.clipboard.writeText(n.answer || '')
-    toast('已复制')
-  })
-  const usageEl = document.createElement('div')
-  usageEl.className = 'node-usage'
-  usageEl.textContent = usageLine(n.usage)
-  usageEl.hidden = !usageEl.textContent
-  card.appendChild(usageEl)
-  acts.querySelector('[data-act="del"]').addEventListener('click', async () => {
-    if (!(await uiConfirm('删除这条追问及其子分支？', { title: '删除追问', okText: '删除' }))) return
-    await apiFetch('/api/node/delete', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ docId: S.doc.id, nodeId: n.id })
-    })
-    const dead = new Set([n.id])
-    let grew = true
-    while (grew) {
-      grew = false
-      for (const x of Object.values(S.tree.nodes)) {
-        if (x.parentId && dead.has(x.parentId) && !dead.has(x.id)) {
-          dead.add(x.id)
-          grew = true
-        }
-      }
-    }
-    for (const id of dead) delete S.tree.nodes[id]
-    // 待追问指向被删掉的节点时必须清空：否则下一次提问会挂到一个不存在的父节点上，
-    // 新节点在树里渲染不出来（看起来像「追问按钮坏了」，v149~v150 用户报过）
-    if (S.pendingParent && dead.has(S.pendingParent)) {
-      S.pendingParent = null
-      S.pendingAnchor = null
-      S.pendingShot = null
-      updateChip()
-      toast('已删除，并清空挂在这条上的追问')
-    }
-    renderTree()
-    // 原生 confirm() 会把焦点丢到 body，删完把焦点还给输入框
-  })
-  card.appendChild(acts)
-
-  if (n.anchor?.kind === 'doc' && n.anchor.rects) {
-    top.querySelector('.quote')?.addEventListener('click', () => locate(n.anchor))
-  }
-
-  el.appendChild(card)
-
-  const children = document.createElement('div')
-  children.className = 'children'
-  for (const c of (kids.get(n.id) || [])) children.appendChild(nodeEl(c, depth + 1, kids))
-  el.appendChild(children)
-  return el
-}
-
-function locate(anchor) {
-  const pageEl = document.querySelector(`.page[data-page="${anchor.page}"]`)
-  if (!pageEl) return
-  pageEl.scrollIntoView({ block: 'center', behavior: 'smooth' })
-  for (const old of document.querySelectorAll('.anchor-hl')) old.remove()
-  setTimeout(() => {
-    for (const r of anchor.rects || []) {
-      const d = document.createElement('div')
-      d.className = 'anchor-hl'
-      d.style.left = r.x * 100 + '%'
-      d.style.top = r.y * 100 + '%'
-      d.style.width = r.w * 100 + '%'
-      d.style.height = r.h * 100 + '%'
-      pageEl.appendChild(d)
-    }
-    setTimeout(() => document.querySelectorAll('.anchor-hl').forEach((x) => x.remove()), 2600)
-  }, 280)
-}
 
 /* ================= 提问 ================= */
 function setWebSearch(on) {
@@ -2141,99 +1783,10 @@ function onShotUp(e) {
 }
 
 /* ================= 杂项 UI ================= */
-// 把粘贴/拖进来的图片压成适合随问题发送的 dataURL：
-// 长边 ≤1280、JPEG 0.85，通常 150~400KB，远低于服务端 2MB 的 body 上限。
-function readImageForAsk(file, maxSide = 1280, quality = 0.85) {
-  return new Promise((resolve, reject) => {
-    if (!file || !/^image\//.test(file.type || '')) {
-      reject(new Error('不是图片文件'))
-      return
-    }
-    const url = URL.createObjectURL(file)
-    const img = new Image()
-    img.onload = () => {
-      try {
-        const scale = Math.min(1, maxSide / Math.max(img.naturalWidth || 1, img.naturalHeight || 1))
-        const w = Math.max(1, Math.round((img.naturalWidth || 1) * scale))
-        const h = Math.max(1, Math.round((img.naturalHeight || 1) * scale))
-        const cv = document.createElement('canvas')
-        cv.width = w
-        cv.height = h
-        const ctx = cv.getContext('2d')
-        ctx.fillStyle = '#fff' // PNG 透明底转 JPEG 时垫白，避免文字变黑
-        ctx.fillRect(0, 0, w, h)
-        ctx.drawImage(img, 0, 0, w, h)
-        resolve(cv.toDataURL('image/jpeg', quality))
-      } catch (err) {
-        reject(err)
-      } finally {
-        URL.revokeObjectURL(url)
-      }
-    }
-    img.onerror = () => {
-      URL.revokeObjectURL(url)
-      reject(new Error('图片解码失败'))
-    }
-    img.src = url
-  })
-}
 
-// 输入框跟着内容长高（以前 rows=2 固定高度，长问题要在框里滚动）
-function autoGrowComposer() {
-  const q = $('#q')
-  if (!q) return
-  const min = 54
-  const max = 170
-  q.style.height = 'auto'
-  const h = Math.max(min, Math.min(max, q.scrollHeight))
-  q.style.height = h + 'px'
-  q.style.overflowY = q.scrollHeight > max ? 'auto' : 'hidden'
-}
 
-function updateChip() {
-  const chip = $('#anchor-chip')
-  const text = chip.querySelector('.chip-text')
-  const a = S.pendingAnchor
-  if (a) {
-    chip.hidden = false
-    const where =
-      a.kind === 'answer' ? '回答片段' : a.kind === 'image' ? `第 ${a.page} 页框选` : a.page ? `第 ${a.page} 页` : '全文'
-    // 追问回答时 quote 是空的，直接把「这条回答的问题」显示出来，
-    // 否则永远显示“整段提问”，切换节点时看上去毫无变化（v149~v150 用户报过）
-    const pendingNode = a.kind === 'answer' && a.nodeId ? S.tree.nodes?.[a.nodeId] : null
-    const label = a.quote ? trunc(a.quote, 24) : pendingNode?.question ? trunc(pendingNode.question, 24) : '整段提问'
-    text.textContent = `${where} · 「${label}」`
-  } else {
-    chip.hidden = true
-  }
 
-  // 当前挂着的追问节点加高亮，点不同节点时能立刻看出变化
-  const armedId = S.pendingParent || (a?.kind === 'answer' ? a.nodeId : null)
-  for (const el of document.querySelectorAll('#tree .node')) {
-    el.classList.toggle('armed', Boolean(armedId) && el.dataset.id === armedId)
-  }
 
-  const sh = $('#shot-chip')
-  if (S.pendingShot) {
-    sh.hidden = false
-    sh.querySelector('img').src = S.pendingShot
-  } else {
-    sh.hidden = true
-  }
-}
-
-function setStatus(t) {
-  $('#status').textContent = t || ''
-}
-
-function toast(msg, kind = 'ok') {
-  const t = $('#toast')
-  t.classList.toggle('err', kind === 'error')
-  t.textContent = msg
-  t.hidden = false
-  clearTimeout(toast._t)
-  toast._t = setTimeout(() => (t.hidden = true), 3800)
-}
 
 function clampZoom(z) {
   return Math.max(0.35, Math.min(3, z))
@@ -2634,160 +2187,6 @@ async function rotateView() {
   updateToolbar()
 }
 
-/* ================= 文档内搜索 ================= */
-let searchTimer = 0
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-
-function openSearch() {
-  if (!S.doc) return
-  $('#search-bar').hidden = false
-  $('#search-input').focus()
-  $('#search-input').select()
-}
-
-function closeSearch() {
-  clearTimeout(searchTimer) // 防抖里还排着一次 runSearch，不清掉会在关掉后画出高亮并滚动页面
-  $('#search-bar').hidden = true
-  S.matches = []
-  S.matchIdx = -1
-  S.searchQ = ''
-  $('#search-count').textContent = '0/0'
-  document.querySelectorAll('.search-hit').forEach((x) => x.remove())
-}
-
-function collectMatches(q) {
-  const needle = q.toLowerCase()
-  const out = []
-  for (const p of S.doc?.pages || []) {
-    const hay = (p.text || '').toLowerCase()
-    let i = 0
-    let ordinal = 0
-    while (out.length < 800 && (i = hay.indexOf(needle, i)) !== -1) {
-      out.push({ page: p.no, ordinal })
-      ordinal++
-      i += Math.max(1, needle.length)
-    }
-  }
-  return out
-}
-
-function runSearch(q) {
-  S.searchQ = q
-  S.matches = q ? collectMatches(q) : []
-  S.matchIdx = S.matches.length ? 0 : -1
-  if (!S.matches.length) {
-    $('#search-count').textContent = q ? '0/0' : ''
-    document.querySelectorAll('.search-hit').forEach((x) => x.remove())
-    return
-  }
-  jumpMatch(0)
-}
-
-async function jumpMatch(dir) {
-  if (!S.matches.length) return
-  const total = S.matches.length
-  S.matchIdx = dir === 0 ? 0 : (S.matchIdx + dir + total) % total
-  const m = S.matches[S.matchIdx]
-  $('#search-count').textContent = `${S.matchIdx + 1}/${total}`
-  const q = S.searchQ
-  if (!q) return
-  if (S.doc.kind === 'pdf') {
-    gotoPage(m.page)
-    const pageEl = await waitPageRendered(m.page)
-    paintInPage(pageEl, q, m.ordinal || 0)
-    pageEl?.scrollIntoView({ block: 'center' })
-  } else {
-    paintInSheet(q)
-  }
-}
-
-async function waitPageRendered(n, timeout = 2500) {
-  const t0 = Date.now()
-  while (Date.now() - t0 < timeout) {
-    const el = document.querySelector(`.page[data-page="${n}"]`)
-    if (el && el.querySelectorAll('.textLayer span').length) return el
-    await sleep(80)
-  }
-  return document.querySelector(`.page[data-page="${n}"]`)
-}
-
-function paintRects(container, rects, active = false) {
-  const cr = container.getBoundingClientRect()
-  for (const r of rects) {
-    if (!r.width || !r.height) continue
-    const d = document.createElement('div')
-    d.className = 'search-hit' + (active ? ' current' : '')
-    d.style.left = ((r.left - cr.left) / cr.width) * 100 + '%'
-    d.style.top = ((r.top - cr.top) / cr.height) * 100 + '%'
-    d.style.width = (r.width / cr.width) * 100 + '%'
-    d.style.height = (r.height / cr.height) * 100 + '%'
-    container.appendChild(d)
-  }
-}
-
-function paintInPage(pageEl, q, activeOrdinal = 0) {
-  if (!pageEl) return
-  document.querySelectorAll('.page .search-hit').forEach((x) => x.remove())
-  const layer = pageEl.querySelector('.textLayer')
-  if (!layer) return
-  const spans = [...layer.querySelectorAll('span')]
-  let text = ''
-  const starts = []
-  for (const s of spans) {
-    starts.push(text.length)
-    text += s.textContent
-  }
-  const low = text.toLowerCase()
-  const ql = q.toLowerCase()
-  let i = 0
-  let ordinal = 0
-  while (ordinal < 200 && (i = low.indexOf(ql, i)) !== -1) {
-    const end = i + q.length
-    let si = 0
-    while (si + 1 < spans.length && starts[si + 1] <= i) si++
-    let ei = si
-    while (ei + 1 < spans.length && starts[ei + 1] < end) ei++
-    const sNode = spans[si]?.firstChild
-    const eNode = spans[ei]?.firstChild
-    if (sNode && eNode) {
-      const range = document.createRange()
-      try {
-        range.setStart(sNode, Math.max(0, i - starts[si]))
-        range.setEnd(eNode, Math.min(eNode.length, end - starts[ei]))
-        paintRects(pageEl, [...range.getClientRects()], ordinal === activeOrdinal)
-      } catch {}
-    }
-    ordinal++
-    i += Math.max(1, q.length)
-  }
-}
-
-function paintInSheet(q) {
-  const sheet = $('#sheet')
-  if (!sheet) return
-  const walker = document.createTreeWalker(sheet, NodeFilter.SHOW_TEXT)
-  const nodes = []
-  const starts = []
-  let text = ''
-  let n
-  while ((n = walker.nextNode())) {
-    nodes.push(n)
-    starts.push(text.length)
-    text += n.textContent
-  }
-  const i = text.toLowerCase().indexOf(q.toLowerCase())
-  if (i < 0) return
-  const end = i + q.length
-  let si = 0
-  while (si + 1 < nodes.length && starts[si + 1] <= i) si++
-  let ei = si
-  while (ei + 1 < nodes.length && starts[ei + 1] < end) ei++
-  const range = document.createRange()
-  range.setStart(nodes[si], Math.max(0, i - starts[si]))
-  range.setEnd(nodes[ei], Math.min(nodes[ei].length, end - starts[ei]))
-  paintRects(sheet, [...range.getClientRects()], true)
-  range.startContainer.parentElement?.scrollIntoView({ block: 'center' })
-}
 
 /* ================= 追问树结构图 ================= */
 const SVGNS = 'http://www.w3.org/2000/svg'
@@ -3234,19 +2633,7 @@ function bind() {
   })
 
   // 搜索
-  $('#search-input').addEventListener('input', () => {
-    clearTimeout(searchTimer)
-    searchTimer = setTimeout(() => runSearch($('#search-input').value.trim()), 220)
-  })
-  $('#search-input').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault()
-      jumpMatch(e.shiftKey ? -1 : 1)
-    }
-  })
-  $('#search-next').addEventListener('click', () => jumpMatch(1))
-  $('#search-prev').addEventListener('click', () => jumpMatch(-1))
-  $('#search-close').addEventListener('click', closeSearch)
+  bindSearch()
 
   $('#pages').addEventListener('mousedown', onShotDown, true)
   window.addEventListener('mousemove', onShotMove)
