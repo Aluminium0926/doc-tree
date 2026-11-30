@@ -1,4 +1,4 @@
-# 交接文档 · DocTree v176（APP 1.0.66）
+# 交接文档 · DocTree v177（APP 1.0.67）
 
 > 写于 2026-11-25。上一份交接是 `HANDOFF-v147.md`（回滚点时代的记录），本文取代它作为**当前状态**。
 > 本次跨度：**v152 → v171**（1.0.42 → 1.0.61）。v171 的结构性改动见 `docs/v171-structural.md`。
@@ -9,11 +9,11 @@
 
 | 项 | 值 |
 |---|---|
-| 源码版本 | **UI v176 / APP 1.0.66**（`package.json` 1.0.66） |
+| 源码版本 | **UI v177 / APP 1.0.67**（`package.json` 1.0.67） |
 | 安装版 | `%LOCALAPPDATA%\Programs\DocTree`，仍为 **1.0.60**（v171 在副本里，未覆盖） |
 | 移动端资源 | 副本内按 v171 重建（含新 modules） |
 | git | 仓库在项目根，tag `v152-before-refactor` … `v170`，工作区干净 |
-| 测试 | `npm test` → **API 91/91 + UI 124/124**；Electron **16/16**（手动，见 §6） |
+| 测试 | `npm test` → **API 96/96 + UI 135/135**；Electron **16/16**（手动，见 §6） |
 | 未发布的端 | GitHub 公开仓库 1.0.13 / release v1.0.12 / Pages 旧版 / APK v142(1.0.36) |
 
 ### 存档位置（v169，2026-11-25 17:00）
@@ -129,6 +129,7 @@ scripts/test-{api,ui,electron}.mjs   三套自动化
 | v171 | 结构收尾 | app.js 3155→2570（抽出 state/ui/search/tree）；GitHub Actions CI；归档 658 个脚本；重打便携包 |
 | v172-v175 | Fischer | 自绘 Fischer 投影（显式 rows）、横竖等长、左侧基团反序、键对准成键原子、自动上下标 |
 | v176 | 合并 | 把 Fischer + 模块拆分 rebase 到主线 v171（保留杂原子 0.85 字号改动），版本重编号 |
+| v177 | 分组操作 | ⋯ 菜单：重命名 / 合并到…（合并组树+文档）/ 解散组 |
 
 每版细节见 `docs/v1xx-*.md`（18 篇）。v153 的结构/安全总账在 `docs/v153-upgrade.md`。
 

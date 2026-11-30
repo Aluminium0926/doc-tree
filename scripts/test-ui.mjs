@@ -1208,6 +1208,96 @@ console.log('\n=== 8. 设置弹窗 ===')
   ok('关设置后不自动抢焦点', (await ae()) !== 'q', await ae())
 }
 
+console.log('\n=== 9. 分组操作：重命名 / 合并 / 解散 ===')
+{
+  const importDoc = async (name, text) => {
+    const r = await fetch(`${BASE}/api/import`, {
+      method: 'POST',
+      headers: { ...CLIENT, 'x-filename': name, 'content-type': 'text/plain' },
+      body: text
+    })
+    return (await r.json()).doc
+  }
+  const post = async (p, body) => {
+    const r = await fetch(`${BASE}${p}`, {
+      method: 'POST',
+      headers: { ...CLIENT, 'content-type': 'application/json' },
+      body: JSON.stringify(body)
+    })
+    return { status: r.status, json: await r.json().catch(() => ({})) }
+  }
+  const docs = []
+  for (let i = 0; i < 4; i++) docs.push(await importDoc(`grp-${i}.txt`, `分组测试文档 ${i}。\n`.repeat(2)))
+  const gA = await post('/api/group', { name: '甲组', docIds: [docs[0].id, docs[1].id] })
+  const gB = await post('/api/group', { name: '乙组', docIds: [docs[2].id, docs[3].id] })
+  ok('准备：两个分组已建', gA.status === 200 && gB.status === 200, JSON.stringify([gA.status, gB.status]))
+
+  await page.reload({ waitUntil: 'load' })
+  await sleep(1200)
+  await page.evaluate(() => {
+    const w = document.querySelector('#welcome')
+    if (w) w.hidden = true
+  })
+  await sleep(200)
+  const rows0 = await page.$$eval('.doc-group', (els) => els.map((e) => ({ gid: e.dataset.gid, name: e.querySelector('.g-name')?.textContent, more: Boolean(e.querySelector('.g-more')) })))
+  ok('分组行渲染 + 都有 ⋯ 按钮', rows0.length === 2 && rows0.every((r) => r.more), JSON.stringify(rows0))
+
+  // 菜单
+  await page.evaluate(() => document.querySelector('.doc-group .g-more')?.click())
+  await sleep(200)
+  const menu = await page.$$eval('.g-menu button', (bs) => bs.map((b) => b.textContent))
+  ok('菜单有重命名/合并/解散', menu.join(',') === '重命名,合并到…,解散组', JSON.stringify(menu))
+
+  // 重命名
+  await page.evaluate(() => [...document.querySelectorAll('.g-menu button')].find((b) => b.textContent === '重命名')?.click())
+  await sleep(200)
+  ok('重命名出现输入框', Boolean(await page.$('.doc-group .g-rename')))
+  await page.evaluate(() => {
+    const el = document.querySelector('.doc-group .g-rename')
+    el.value = '甲组改名'
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  })
+  await sleep(1200)
+  const names = await page.$$eval('.doc-group .g-name', (els) => els.map((e) => e.textContent))
+  ok('重命名生效', names.includes('甲组改名'), JSON.stringify(names))
+
+  // 合并
+  await page.evaluate(() => document.querySelector('.doc-group .g-more')?.click())
+  await sleep(200)
+  await page.evaluate(() => [...document.querySelectorAll('.g-menu button')].find((b) => b.textContent === '合并到…')?.click())
+  await sleep(500)
+  const banner = await page.$eval('.merge-head', (e) => e.textContent).catch(() => '')
+  const targets = await page.$$eval('.g-merge-into', (bs) => bs.length)
+  ok('合并模式：提示 + 一个目标按钮', banner.includes('正在合并') && targets === 1, JSON.stringify({ banner, targets }))
+  await page.evaluate(() => document.querySelector('.g-merge-into')?.click())
+  await sleep(500)
+  await page.evaluate(() => document.querySelector('#confirm-ok')?.click())
+  await sleep(1500)
+  const merged = await page.$$eval('.doc-group', (els) => els.map((e) => ({ name: e.querySelector('.g-name')?.textContent, count: e.querySelector('.g-count')?.textContent })))
+  ok('合并后只剩一个组且文档合并', merged.length === 1 && merged[0].count === '4', JSON.stringify(merged))
+
+  // Esc 取消合并模式
+  await page.evaluate(() => document.querySelector('.doc-group .g-more')?.click())
+  await sleep(200)
+  await page.evaluate(() => [...document.querySelectorAll('.g-menu button')].find((b) => b.textContent === '合并到…')?.click())
+  await sleep(400)
+  await page.keyboard.press('Escape')
+  await sleep(300)
+  ok('Esc 退出合并模式', (await page.$('.merge-head')) === null)
+  ok('退出后 ⋯ 按钮恢复', (await page.$$eval('.g-more', (bs) => bs.length)) === 1)
+
+  // 解散
+  await page.evaluate(() => document.querySelector('.doc-group .g-more')?.click())
+  await sleep(200)
+  await page.evaluate(() => [...document.querySelectorAll('.g-menu button')].find((b) => b.textContent === '解散组')?.click())
+  await sleep(500)
+  await page.evaluate(() => document.querySelector('#confirm-ok')?.click())
+  await sleep(1500)
+  ok('解散后没有分组', (await page.$$eval('.doc-group', (els) => els.length)) === 0)
+  const st = await (await fetch(`${BASE}/api/state`)).json()
+  ok('服务端分组已清空', !st.groups || st.groups.length === 0, JSON.stringify(st.groups))
+}
+
 await browser.close()
 mock.close()
 

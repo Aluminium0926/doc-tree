@@ -1,4 +1,4 @@
-import { enhanceChemBlocks } from './chem.js?v=1.0.66'
+import { enhanceChemBlocks } from './chem.js?v=1.0.67'
 import { $, esc, trunc, formatTokens, usageLine } from './modules/util.js'
 import { renderMarkdown, enhanceCodeBlocks } from './modules/markdown.js'
 import { apiFetch, apiJson, apiStream, uploadFile, fileUrl, exportUrl } from './modules/api.js'
@@ -540,15 +540,39 @@ function renderLibrary() {
   const groupedIds = new Set(groups.flatMap((g) => g.docIds))
   const rootDocs = visible.filter((d) => !groupedIds.has(d.id))
 
+  if (S.mergeFrom) {
+    const src = groups.find((x) => x.id === S.mergeFrom)
+    const head = document.createElement('div')
+    head.className = 'lib-sel-head merge-head'
+    const label = document.createElement('span')
+    label.textContent = `正在合并「${src ? src.name : ''}」：点目标组的「合并到此」`
+    const cancel = document.createElement('button')
+    cancel.className = 'link-btn'
+    cancel.textContent = '取消'
+    cancel.addEventListener('click', () => {
+      S.mergeFrom = null
+      renderLibrary()
+    })
+    head.append(label, cancel)
+    box.appendChild(head)
+  }
+
   for (const g of groups) {
     const members = g.docIds.map((id) => visible.find((d) => d.id === id)).filter(Boolean)
     if (!members.length) continue
     const open = !S.collapsedGroups.has(g.id)
     const row = document.createElement('div')
     row.className = 'doc-group'
-    row.innerHTML = `<span class="g-chev">${open ? '▾' : '▸'}</span><span class="g-name" title="${esc(g.name)}">${esc(g.name)}</span><em class="g-count">${members.length}</em><button class="g-add" title="移入文档">＋</button><button class="g-x" title="解散组">✕</button>`
+    row.dataset.gid = g.id
+    const mergeTarget = S.mergeFrom && S.mergeFrom !== g.id
+    if (S.mergeFrom && S.mergeFrom === g.id) row.classList.add('merging')
+    const actions = mergeTarget
+      ? '<button class="g-merge-into" title="把正在合并的组并到这里">合并到此</button>'
+      : '<button class="g-more" title="重命名 / 合并 / 解散">⋯</button><button class="g-add" title="移入文档">＋</button><button class="g-x" title="解散组">✕</button>'
+    row.innerHTML = `<span class="g-chev">${open ? '▾' : '▸'}</span><span class="g-name" title="${esc(g.name)}">${esc(g.name)}</span><em class="g-count">${members.length}</em>${actions}`
     row.addEventListener('click', (e) => {
-      if (e.target.closest('.g-x') || e.target.closest('.g-add')) return
+      if (e.target.closest('.g-x') || e.target.closest('.g-add') || e.target.closest('.g-more') || e.target.closest('.g-merge-into')) return
+      if (S.mergeFrom) return
       if (S.collapsedGroups.has(g.id)) S.collapsedGroups.delete(g.id)
       else S.collapsedGroups.add(g.id)
       localStorage.setItem('dt:collapsedGroups', JSON.stringify([...S.collapsedGroups]))
@@ -556,48 +580,23 @@ function renderLibrary() {
     })
     row.querySelector('.g-name').addEventListener('dblclick', (e) => {
       e.stopPropagation()
-      const input = document.createElement('input')
-      input.className = 'g-rename'
-      input.value = g.name
-      input.maxLength = 24
-      const nameEl = row.querySelector('.g-name')
-      nameEl.replaceWith(input)
-      input.focus()
-      input.select()
-      let done = false
-      const finish = async (save) => {
-        if (done) return
-        done = true
-        const val = input.value.trim()
-        if (save && val && val !== g.name) {
-          await apiFetch('/api/group/update', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ id: g.id, name: val })
-          })
-          await loadState()
-        }
-        renderLibrary()
-      }
-      input.addEventListener('keydown', (ev) => {
-        ev.stopPropagation()
-        if (ev.key === 'Enter') finish(true)
-        else if (ev.key === 'Escape') finish(false)
-      })
-      input.addEventListener('blur', () => finish(true))
-      input.addEventListener('click', (ev) => ev.stopPropagation())
+      startRenameGroup(g)
     })
-    row.querySelector('.g-add').addEventListener('click', (e) => {
+    row.querySelector('.g-add')?.addEventListener('click', (e) => {
       e.stopPropagation()
       startSelecting(g.id)
     })
-    row.querySelector('.g-x').addEventListener('click', async (e) => {
+    row.querySelector('.g-more')?.addEventListener('click', (e) => {
       e.stopPropagation()
-      if (!(await uiConfirm(`解散「${g.name}」？\n提问树会复制给组内每份文档，内容不会丢。`, { title: '解散分组', okText: '解散' }))) return
-      await apiFetch('/api/group/dissolve', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: g.id }) })
-      await loadState()
-      renderLibrary()
-      toast('已解散，提问树已复制到各文档')
+      openGroupMenu(e.currentTarget, g)
+    })
+    row.querySelector('.g-merge-into')?.addEventListener('click', async (e) => {
+      e.stopPropagation()
+      await mergeGroupUI(S.mergeFrom, g)
+    })
+    row.querySelector('.g-x')?.addEventListener('click', async (e) => {
+      e.stopPropagation()
+      await dissolveGroupUI(g)
     })
     box.appendChild(row)
     if (open) for (const d of members) box.appendChild(docRow(d, true))
@@ -643,6 +642,109 @@ function renderLibrary() {
   }
 }
 
+function startRenameGroup(g) {
+  const row = document.querySelector(`.doc-group[data-gid="${g.id}"]`)
+  const nameEl = row?.querySelector('.g-name')
+  if (!nameEl) return
+  const input = document.createElement('input')
+  input.className = 'g-rename'
+  input.value = g.name
+  input.maxLength = 24
+  nameEl.replaceWith(input)
+  input.focus()
+  input.select()
+  let done = false
+  const finish = async (save) => {
+    if (done) return
+    done = true
+    const val = input.value.trim()
+    if (save && val && val !== g.name) {
+      const r = await apiFetch('/api/group/update', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: g.id, name: val })
+      })
+      if (r.ok) toast('已重命名')
+      await loadState()
+    }
+    renderLibrary()
+  }
+  input.addEventListener('keydown', (ev) => {
+    ev.stopPropagation()
+    if (ev.key === 'Enter') finish(true)
+    else if (ev.key === 'Escape') finish(false)
+  })
+  input.addEventListener('blur', () => finish(true))
+  input.addEventListener('click', (ev) => ev.stopPropagation())
+}
+
+async function dissolveGroupUI(g) {
+  if (!(await uiConfirm(`解散「${g.name}」？\n提问树会复制给组内每份文档，内容不会丢。`, { title: '解散分组', okText: '解散' }))) return
+  const r = await apiFetch('/api/group/dissolve', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: g.id }) })
+  if (!r.ok) return toast('解散失败', 'error')
+  await loadState()
+  renderLibrary()
+  toast('已解散，提问树已复制到各文档')
+}
+
+async function mergeGroupUI(fromId, to) {
+  const from = (S.groups || []).find((x) => x.id === fromId)
+  if (!from || !to) return
+  const ok = await uiConfirm(`把「${from.name}」合并进「${to.name}」？\n文档与提问树都会并到目标组。`, { title: '合并分组', okText: '合并', danger: false })
+  if (!ok) return
+  const r = await apiFetch('/api/group/merge', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ from: fromId, to: to.id })
+  })
+  if (!r.ok) return toast('合并失败', 'error')
+  S.mergeFrom = null
+  await loadState()
+  renderLibrary()
+  toast('已合并分组')
+}
+
+function openGroupMenu(anchor, g) {
+  document.querySelector('.g-menu')?.remove()
+  const menu = document.createElement('div')
+  menu.className = 'g-menu'
+  menu.innerHTML = '<button data-act="rename">重命名</button><button data-act="merge">合并到…</button><button data-act="dissolve" class="danger">解散组</button>'
+  document.body.appendChild(menu)
+  const r = anchor.getBoundingClientRect()
+  menu.style.left = Math.round(Math.min(r.left, window.innerWidth - 150)) + 'px'
+  menu.style.top = Math.round(r.bottom + 4) + 'px'
+  const close = () => {
+    menu.remove()
+    document.removeEventListener('pointerdown', onDoc, true)
+    document.removeEventListener('keydown', onKey, true)
+  }
+  const onDoc = (e) => {
+    if (!menu.contains(e.target)) close()
+  }
+  const onKey = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      close()
+    }
+  }
+  setTimeout(() => {
+    document.addEventListener('pointerdown', onDoc, true)
+    document.addEventListener('keydown', onKey, true)
+  }, 0)
+  menu.addEventListener('click', async (e) => {
+    const act = e.target.closest('button')?.dataset.act
+    if (!act) return
+    close()
+    if (act === 'rename') startRenameGroup(g)
+    else if (act === 'merge') {
+      S.mergeFrom = g.id
+      S.groupTarget = null
+      cancelSelecting()
+      renderLibrary()
+    } else if (act === 'dissolve') await dissolveGroupUI(g)
+  })
+}
+
 function updateGroupBar() {
   const n = S.selected.size
   const c = $('#group-bar-count')
@@ -652,6 +754,7 @@ function updateGroupBar() {
 }
 
 function startSelecting(targetId = null) {
+  S.mergeFrom = null
   S.selecting = true
   S.groupTarget = targetId || null
   S.selected = new Set()
@@ -2757,6 +2860,11 @@ function bind() {
       return
     }
     if (e.key === 'Escape') {
+      if (S.mergeFrom) {
+        S.mergeFrom = null
+        renderLibrary()
+        return
+      }
       hideFloat()
       $('#settings').hidden = true
       $('#treeview').hidden = true
