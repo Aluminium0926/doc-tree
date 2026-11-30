@@ -13,6 +13,7 @@ import { BadRequest } from './lib/ids.mjs'
 import { state, usage, setFlags, setConfig, setServerVersion } from './lib/routes/state.mjs'
 import { importDoc, getDoc, hideDoc, restoreDoc, purgeDoc, getFile, exportDoc } from './lib/routes/docs.mjs'
 import { createGroup, updateGroup, dissolveGroup, mergeGroups } from './lib/routes/groups.mjs'
+import { shortenNode } from './lib/routes/nodes.mjs'
 import { ask, resume, setInstruction, removeInstruction, setHighlights, deleteNode } from './lib/routes/ask.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -100,6 +101,7 @@ router
   .post('/api/group/update', updateGroup)
   .post('/api/group/dissolve', dissolveGroup)
   .post('/api/group/merge', mergeGroups)
+  .post('/api/node/shorten', shortenNode)
   .post('/api/node/delete', deleteNode)
   .post('/api/ask', ask)
   .post('/api/ask/resume', resume)

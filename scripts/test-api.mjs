@@ -360,6 +360,20 @@ console.log('\n=== 7. 树 / 分组 / 导出 / 高亮 / 指令 ===')
   const dis = await post('/api/group/dissolve', { id: g2.json.group.id })
   eq('解散组 200', dis.status, 200)
 
+  // 追问节点短标题：单独一次模型调用，不进对话（前面的 nodeId 已被删，这里新建一个）
+  const askShort = await sse('/api/ask', { docId: docA, question: '短标题测试', anchor: { kind: 'doc', page: 1, quote: '' } })
+  const shortNodeId = askShort.events.find((e) => e.type === 'meta')?.node?.id
+  ok('短标题测试节点已建', Boolean(shortNodeId), shortNodeId)
+  const sn = await post('/api/node/shorten', { docId: docA, nodeId: shortNodeId })
+  eq('生成标题 200', sn.status, 200)
+  ok('标题非空且不超过 14 字', typeof sn.json.short === 'string' && sn.json.short.length > 0 && sn.json.short.length <= 14, sn.json.short)
+  const sn2 = await post('/api/node/shorten', { docId: docA, nodeId: shortNodeId })
+  ok('第二次命中缓存', sn2.json.cached === true, JSON.stringify(sn2.json))
+  const snBad = await post('/api/node/shorten', { docId: docA, nodeId: 'nope' })
+  eq('不存在的节点 404', snBad.status, 404)
+  const treeAfter = await get(`/api/doc/${docA}`)
+  ok('短标题已写进树', treeAfter.json.tree.nodes[shortNodeId]?.short === sn.json.short, treeAfter.json.tree.nodes[shortNodeId]?.short)
+
   const ask2 = await sse('/api/ask', { docId: docA, question: '导出测试', anchor: { kind: 'doc', page: 1, quote: '' } })
   ok('再问一次成功', ask2.events.some((e) => e.type === 'done'))
   const exp = await get(`/api/export/${docA}`)

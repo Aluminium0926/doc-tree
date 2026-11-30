@@ -316,8 +316,8 @@ input:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px
 #tv-canvas { position: relative; flex: 1; overflow: hidden; cursor: grab; background-image: radial-gradient(color-mix(in srgb, var(--line-2) 55%, transparent) 1px, transparent 1px); background-size: 22px 22px; }
 #tv-canvas.dragging { cursor: grabbing; }
 #tv-svg { width: 100%; height: 100%; display: block; }
-.tv-node { padding: 8px 10px; font-family: inherit; color: var(--text); }
-.tv-q { font-size: 12px; line-height: 1.45; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.tv-node { padding: 8px 10px; font-family: inherit; color: var(--text); height: 100%; box-sizing: border-box; display: flex; align-items: center; }
+.tv-q { font-size: 12px; line-height: 1.45; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
 .tv-quote { font-size: 10.5px; color: var(--dim); margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tv-flash { animation: tvflash 1.1s ease-out; }
 @keyframes tvflash { 0% { background: color-mix(in srgb, var(--accent) 35%, transparent); } 100% { background: transparent; } }

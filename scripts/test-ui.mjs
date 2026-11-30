@@ -35,11 +35,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 /* ---------- 假模型 ---------- */
 let lastLlmBody = null
+let lastImageBody = null
 const mock = http.createServer(async (req, res) => {
   let raw = ''
   for await (const c of req) raw += c
   const body = JSON.parse(raw || '{}')
   lastLlmBody = body
+  if (raw.includes('image_url')) lastImageBody = body
   const lastUser = [...(body.messages || [])].reverse().find((m) => m.role === 'user')
   const text = '## 模拟结论\n\n这是针对「' + String(lastUser?.content || '').slice(-30) + '」的回答。\n\n- 第一条\n- 第二条'
   if (!body.stream) {
@@ -411,7 +413,7 @@ console.log('\n=== 3. 提问（真 UI + 假模型） ===')
     document.querySelector('#shot-chip .chip-x').click()
   })
   await sleep(300)
-  const parts = (lastLlmBody?.messages || []).flatMap((m) => (Array.isArray(m.content) ? m.content : []))
+  const parts = (lastImageBody?.messages || []).flatMap((m) => (Array.isArray(m.content) ? m.content : []))
   ok('服务端把图片作为 image_url 送给模型', parts.some((p) => p.type === 'image_url' && String(p.image_url?.url || '').startsWith('data:image/')))
   // 清理：删掉刚才这条带图提问，后面的删除/孤儿节点用例依赖“树里只剩 1 条”
   await page.evaluate(async (docId) => {
@@ -1296,6 +1298,46 @@ console.log('\n=== 9. 分组操作：重命名 / 合并 / 解散 ===')
   ok('解散后没有分组', (await page.$$eval('.doc-group', (els) => els.length)) === 0)
   const st = await (await fetch(`${BASE}/api/state`)).json()
   ok('服务端分组已清空', !st.groups || st.groups.length === 0, JSON.stringify(st.groups))
+}
+
+console.log('\n=== 10. 树视图：模型短标题 + 点击定位 ===')
+{
+  // 打开一份文档，问一个问题（走 UI，顺便验证回答完成后自动生成标题）
+  await page.evaluate(() => document.querySelector('.doc-item')?.click())
+  await sleep(1200)
+  await page.click('#q')
+  await page.keyboard.type('这段在讲什么？')
+  await page.keyboard.press('Enter')
+  await sleep(3500)
+
+  await page.evaluate(() => document.querySelector('#btn-treeview')?.click())
+  await sleep(2500)
+  const tv = await page.evaluate(() => ({
+    open: !document.querySelector('#treeview').hidden,
+    blocks: [...document.querySelectorAll('.tv-node')].map((d) => ({
+      text: d.querySelector('.tv-q')?.textContent || '',
+      hasQuote: Boolean(d.querySelector('.tv-quote')),
+      nid: d.dataset.nid
+    }))
+  }))
+  ok('树视图能打开', tv.open === true)
+  ok('块里是短标题（不是原问题）', tv.blocks.length > 0 && tv.blocks[0].text.length > 0 && tv.blocks[0].text.length <= 20, JSON.stringify(tv.blocks))
+  ok('块里不再有第二段（整篇文档/引用）', tv.blocks.every((b) => !b.hasQuote), JSON.stringify(tv.blocks))
+  ok('短标题来自模型（模拟摘要）', tv.blocks.some((b) => b.text.includes('模拟摘要')), JSON.stringify(tv.blocks.map((b) => b.text)))
+
+  // 点块 → 关闭树视图并在右侧定位
+  await page.evaluate(() => {
+    const node = document.querySelector('.tv-node')
+    node?.closest('g')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  })
+  await sleep(400)
+  const after = await page.evaluate(() => ({
+    tvHidden: document.querySelector('#treeview').hidden,
+    flashed: document.querySelector('.node.tv-flash')?.dataset.id || '',
+    cards: [...document.querySelectorAll('.node')].map((n) => n.dataset.id).filter(Boolean)
+  }))
+  ok('点块后树视图关闭', after.tvHidden === true, JSON.stringify(after))
+  ok('点块后在右侧高亮对应回答', Boolean(after.flashed) && after.cards.includes(after.flashed), JSON.stringify(after))
 }
 
 await browser.close()

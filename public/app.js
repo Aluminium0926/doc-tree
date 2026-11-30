@@ -1,4 +1,4 @@
-import { enhanceChemBlocks } from './chem.js?v=1.0.67'
+import { enhanceChemBlocks } from './chem.js?v=1.0.68'
 import { $, esc, trunc, formatTokens, usageLine } from './modules/util.js'
 import { renderMarkdown, enhanceCodeBlocks } from './modules/markdown.js'
 import { apiFetch, apiJson, apiStream, uploadFile, fileUrl, exportUrl } from './modules/api.js'
@@ -1785,6 +1785,7 @@ async function consumeStream(res) {
       S.tree.nodes[ev.node.id] = ev.node
       refreshNodeEl(ev.node)
       document.querySelector(`.node[data-id="${ev.node.id}"]`)?.scrollIntoView({ block: 'nearest' })
+      requestShort(ev.node.id)
       setStatus('')
     }
   }
@@ -2295,10 +2296,59 @@ async function rotateView() {
 const SVGNS = 'http://www.w3.org/2000/svg'
 const tv = { x: 40, y: 30, k: 1, g: null }
 
+function shortOf(n) {
+  return String(n?.short || '').trim() || trunc(n?.question || '（无问题）', 18)
+}
+
+function updateTreeBlock(nodeId, text) {
+  const el = document.querySelector(`.tv-node[data-nid="${nodeId}"] .tv-q`)
+  if (el && text) el.textContent = text
+}
+
+// 让模型给这个节点起个短标题（单独一次调用，不进对话）；失败就静默
+async function requestShort(nodeId) {
+  const docId = S.doc?.id
+  const node = S.tree.nodes?.[nodeId]
+  if (!docId || !node || node.short || node._shortLoading) return
+  node._shortLoading = true
+  try {
+    const r = await apiFetch('/api/node/shorten', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ docId, nodeId })
+    })
+    if (r.ok) {
+      const j = await r.json()
+      if (j.short) {
+        node.short = j.short
+        updateTreeBlock(nodeId, j.short)
+      }
+    }
+  } catch {}
+  node._shortLoading = false
+}
+
+// 打开树视图时，给还没有小标题的节点补上（限并发 3，避免一次刷爆）
+async function backfillShorts() {
+  const missing = Object.values(S.tree.nodes || {})
+    .filter((n) => !n.short)
+    .map((n) => n.id)
+    .slice(0, 60)
+  let i = 0
+  const worker = async () => {
+    while (i < missing.length) {
+      const id = missing[i++]
+      await requestShort(id)
+    }
+  }
+  await Promise.all([worker(), worker(), worker()])
+}
+
 function openTreeView() {
   if (!S.doc) return
   $('#treeview').hidden = false
   renderTreeGraph()
+  backfillShorts()
 }
 
 function closeTreeView() {
@@ -2396,9 +2446,9 @@ function renderTreeGraph() {
     fo.setAttribute('height', String(NODE_H))
     const div = document.createElement('div')
     div.className = 'tv-node'
-    div.innerHTML = `<div class="tv-q">${esc(trunc(n.question || '（无问题）', 48))}</div><div class="tv-quote">${esc(
-      trunc(n.anchor?.quote || '整篇文档', 26)
-    )}</div>`
+    div.dataset.nid = n.id
+    div.title = n.question || ''
+    div.innerHTML = `<div class="tv-q">${esc(shortOf(n))}</div>`
     fo.appendChild(div)
     grp.appendChild(fo)
     grp.addEventListener('click', (e) => {
