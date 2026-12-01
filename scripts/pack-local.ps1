@@ -1,0 +1,30 @@
+# 手工组 Windows 便携包（不依赖 rcedit）
+# 用途：electron-packager 在本机修改 exe 版本资源会失败（rcedit: Unable to commit changes），
+# 退而求其次：直接用本地 Electron 运行时 + build/stage 里的应用文件组装。
+# 代价：DocTree.exe 的文件属性里产品名/版本仍是 Electron（功能不受影响，应用内版本来自 state.js）。
+$ErrorActionPreference = 'Stop'
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$root = Split-Path -Parent $here
+Set-Location $root
+
+$stage = Join-Path $root 'build\stage'
+if (-not (Test-Path (Join-Path $stage 'server.mjs'))) { throw 'build/stage 未就绪，先运行 scripts/dist.ps1 生成 stage' }
+$electronDist = Join-Path $root 'node_modules\electron\dist'
+if (-not (Test-Path (Join-Path $electronDist 'electron.exe'))) { throw '找不到本地 Electron 运行时' }
+$out = Join-Path $root 'release\DocTree-win32-x64'
+if (Test-Path $out) { Remove-Item $out -Recurse -Force }
+New-Item -ItemType Directory -Force $out | Out-Null
+
+Write-Host '[1/3] 复制 Electron 运行时'
+Copy-Item (Join-Path $electronDist '*') $out -Recurse -Force
+Rename-Item (Join-Path $out 'electron.exe') 'DocTree.exe'
+
+Write-Host '[2/3] 复制应用文件'
+$app = Join-Path $out 'resources\app'
+New-Item -ItemType Directory -Force $app | Out-Null
+Copy-Item (Join-Path $stage '*') $app -Recurse -Force
+Remove-Item (Join-Path $out 'resources\default_app.asar') -Force -ErrorAction SilentlyContinue
+
+Write-Host '[3/3] 完成'
+$size = [math]::Round(((Get-ChildItem $out -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), 1)
+Write-Host ("[done] " + (Join-Path $out 'DocTree.exe') + "  ($size MB)")

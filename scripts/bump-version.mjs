@@ -44,6 +44,17 @@ for (const file of versionFiles) {
   )
     changed++
 }
+// Android 安装包的版本号也一起更新（versionCode 取主版本号数字，如 1.0.75 → 75）
+if (fs.existsSync(path.join(ROOT, 'mobile/android/AndroidManifest.xml'))) {
+  if (
+    patch('mobile/android/AndroidManifest.xml', (s) =>
+      s
+        .replace(/android:versionCode="\d+"/, `android:versionCode="${version.split('.').slice(-1)[0]}"`)
+        .replace(/android:versionName="[^"]+"/, `android:versionName="${version}"`)
+    )
+  )
+    changed++
+}
 if (
   patch('public/index.html', (s) =>
     s.replace(/(style\.css\?v=)\d+/g, `$1${bust}`).replace(/(app\.js\?v=)\d+/g, `$1${bust}`)
