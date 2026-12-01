@@ -20,7 +20,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - run: npm ci --legacy-peer-deps
       - name: API + UI 测试
         run: npm test
       - name: 打包 Windows 便携版
@@ -42,7 +42,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - run: npm ci --legacy-peer-deps
       - name: 打包 macOS（arm64 + x64，未签名）
         run: npx electron-packager . DocTree --platform=darwin --arch=arm64,x64 --out=release --overwrite --asar=false --prune=true --ignore='^/(data|build|release|scripts|docs|snapshots|rollback|mobile|mobile-build|wasm|ppt-lab|\.git|\.npm-cache)' --ignore='\.(png|log|zip|apk)$'
       - name: 压缩
@@ -72,7 +72,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - run: npm ci --legacy-peer-deps
       - run: node mobile/build.mjs
       - name: 压缩
         run: cd mobile/www && zip -qr ../../release-web.zip . && cd ../..
