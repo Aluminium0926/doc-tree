@@ -992,6 +992,44 @@ ok('Fischer：四行左右基团都在', (fisher?.rows || []).length === 8, (fis
   ok('Fischer：键端贴住基团文字（间隙 ≤2px）', oriented?.gap !== null && Math.abs(oriented.gap) <= 2, 'gap=' + oriented?.gap)
 }
 
+console.log('\n=== 4.5b 反应写进 smiles 块 ===')
+{
+  const rxn = await page.evaluate(async () => {
+    const mod = await import('/chem.js')
+    const host = document.createElement('div')
+    host.id = 'chem-smiles-rxn'
+    host.style.width = '900px'
+    const pre = document.createElement('pre')
+    const code = document.createElement('code')
+    code.className = 'language-smiles'
+    code.textContent = [
+      'reaction: OC(=O)CCCCCCCC/C=C\\CCCCCCCCCC>>OC(=O)CCCCCCCCCCCCCCCCCCC',
+      'label: 油酸加氢生成硬脂酸',
+      'reagents: H2, Ni'
+    ].join('\n')
+    pre.appendChild(code)
+    host.appendChild(pre)
+    document.body.appendChild(host)
+    mod.enhanceChemBlocks(host)
+    await new Promise((r) => setTimeout(r, 3500))
+    const fig = host.querySelector('.chem-figure')
+    return {
+      hasFigure: Boolean(fig),
+      kind: fig?.dataset.kind,
+      state: fig?.dataset.state,
+      preLeft: Boolean(host.querySelector('pre')),
+      arrows: fig ? fig.querySelectorAll('.chem-rxn-arrow, .chem-arrow').length : 0,
+      label: fig?.querySelector('.chem-label')?.textContent || '',
+      text: fig?.textContent || '',
+      err: fig?.querySelector('.chem-error')?.textContent || ''
+    }
+  })
+  ok('smiles 块里的 reaction: 会被画成反应式', rxn?.hasFigure === true && rxn?.kind === 'reaction' && rxn?.state === 'done', JSON.stringify(rxn))
+  ok('反应式有箭头', (rxn?.arrows || 0) > 0, JSON.stringify({ arrows: rxn?.arrows, err: rxn?.err }))
+  ok('原代码块已被替换', rxn?.preLeft === false, JSON.stringify(rxn))
+  ok('试剂 H2/Ni 出现在图上', /H2|Ni/.test(rxn?.text || ''), (rxn?.text || '').slice(0, 60))
+}
+
 console.log('\n=== 4.6 单分子朝向 / 空间利用率 ===')
 {
   // 甲基橙：线性分子，理想是“氮氮双键水平”，横向占满卡片

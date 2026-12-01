@@ -169,7 +169,8 @@ function parseBlock(kind, raw) {
       }
     }
   } else {
-    source = meta.smiles || body.join(' ')
+    // 模型偶尔会把反应写进 ```smiles 块（只有 reaction: 行），这里也认
+    source = meta.smiles || meta.reaction || body.join(' ')
   }
 
   if (!source) source = body.join(' ')
@@ -749,6 +750,8 @@ async function drawReaction(fig, info, r) {
 async function draw(fig, kind, info) {
   const canvas = fig.querySelector('.chem-canvas')
   try {
+    // 兜底：smiles 块里出现 ">" 说明是反应式
+    if (kind === 'smiles' && String(info.source || '').includes('>')) return draw(fig, 'reaction', info)
     if (kind === 'fischer' || info.style === 'fischer') {
       try {
         return await drawFischer(fig, info)
@@ -805,7 +808,9 @@ export function enhanceChemBlocks(root) {
     // 不要交给 RDKit（否则会渲染出一个空分子，报“结构图为空”——v147 用户报过）
     const probe = parseBlock(lang, raw)
     if (lang !== 'fischer' && (!probe.source || !probe.source.trim())) continue
-    const { fig, info } = makeFigure(lang, raw)
+    // 反应被写进了 smiles 块：有 ">>" 就按反应画
+    const kind = lang === 'smiles' && probe.source.includes('>') ? 'reaction' : lang
+    const { fig, info } = makeFigure(kind, raw)
     fig.dataset.state = 'rendering'
     pre.replaceWith(fig)
     const guard = setTimeout(() => {
