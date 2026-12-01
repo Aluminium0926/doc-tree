@@ -49,7 +49,7 @@ if (fs.existsSync(path.join(ROOT, 'mobile/android/AndroidManifest.xml'))) {
   if (
     patch('mobile/android/AndroidManifest.xml', (s) =>
       s
-        .replace(/android:versionCode="\d+"/, `android:versionCode="${version.split('.').slice(-1)[0]}"`)
+        .replace(/android:versionCode="\d+"/, `android:versionCode="${version.split('.').map(Number).reduce((a, b) => a * 100 + b, 0)}"`)
         .replace(/android:versionName="[^"]+"/, `android:versionName="${version}"`)
     )
   )
