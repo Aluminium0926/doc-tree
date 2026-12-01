@@ -1415,6 +1415,11 @@ ok('短标题来自模型（模拟摘要）', tv.blocks.some((b) => b.text.inclu
 
 console.log('\n=== 11. 侧栏收起/展开过渡动画 ===')
 {
+  // CI 的 runner 可能开启了「减少动画」，此时 transition 被 CSS 关掉，跳过动画断言
+  const reducedMotion = await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches)
+  if (reducedMotion) {
+    ok('系统开启减少动画：跳过过渡断言', true)
+  } else {
   // 先确保是展开状态
   const collapsedNow = await page.evaluate(() => document.querySelector('#app').classList.contains('collapsed'))
   if (collapsedNow) {
@@ -1437,6 +1442,7 @@ console.log('\n=== 11. 侧栏收起/展开过渡动画 ===')
   ok('展开有过渡（出现中间宽度）', expand.some((w) => w > 15 && w < 200), JSON.stringify(expand))
   const finallyW = await page.evaluate(() => Math.round(document.querySelector('#library').getBoundingClientRect().width))
   ok('展开后回到正常宽度', finallyW > 180, String(finallyW))
+  }
 }
 
 await browser.close()
