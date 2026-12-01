@@ -435,7 +435,7 @@ function makeFigure(kind, raw) {
   if (info.conditions && kind !== 'reaction') {
     const c = document.createElement('span')
     c.className = 'chem-cond'
-    c.textContent = info.conditions
+    c.innerHTML = chemFormulaHtml(info.conditions)
     cap.appendChild(c)
   }
   if (info.source) {
@@ -606,6 +606,58 @@ function chemFormulaMarkup(raw) {
   return out
 }
 
+/* HTML 版化学式排版（反应箭头上的试剂/条件用）：NH2 → NH<sub>2</sub>、SO4^2- → SO<sub>4</sub><sup>2-</sup> */
+function chemFormulaHtml(raw) {
+  const text = String(raw || '')
+  if (!text) return ''
+  let out = ''
+  let i = 0
+  let afterDot = false
+  let forceSuper = false
+  const emit = (str) => {
+    if (str) out += esc(str)
+  }
+  while (i < text.length) {
+    const ch = text[i]
+    if (/\d/.test(ch)) {
+      let num = ''
+      while (i < text.length && /\d/.test(text[i])) num += text[i++]
+      const isCharge = forceSuper || (/[+\-−]/.test(text[i] || '') && text.slice(0, i).trim().endsWith(']'))
+      forceSuper = false
+      if (afterDot) {
+        emit(num)
+        afterDot = false
+      } else if (isCharge) out += `<sup>${esc(num)}</sup>`
+      else out += `<sub>${esc(num)}</sub>`
+      continue
+    }
+    if (ch === '+' || ch === '-' || ch === '−') {
+      out += `<sup>${esc(ch)}</sup>`
+      i++
+      continue
+    }
+    if (ch === '^') {
+      forceSuper = true
+      i++
+      continue
+    }
+    if (ch === '·') {
+      emit('·')
+      afterDot = true
+      i++
+      continue
+    }
+    let word = ''
+    while (i < text.length && /[A-Za-z()\[\]*]/.test(text[i])) word += text[i++]
+    if (word) emit(word)
+    else {
+      emit(ch)
+      i++
+    }
+  }
+  return out
+}
+
 function fischerSvg(info) {
   const f = info.fischer || {}
   const rows = (Array.isArray(f.rows) ? f.rows : []).filter((r) => r && (r.left || r.right))
@@ -738,9 +790,9 @@ async function drawReaction(fig, info, r) {
   canvas.innerHTML = `<div class="chem-rxn">
     <div class="chem-side">${partsHtml(r.left, leftSvgs)}</div>
     <div class="chem-rxn-arrow${above || below ? ' has-labels' : ''}">
-      ${above ? `<span class="chem-agents">${esc(above)}</span>` : ''}
+      ${above ? `<span class="chem-agents">${chemFormulaHtml(above)}</span>` : ''}
       <span class="chem-arrow-line"></span>
-      ${below ? `<span class="chem-cond-arrow">${esc(below)}</span>` : ''}
+      ${below ? `<span class="chem-cond-arrow">${chemFormulaHtml(below)}</span>` : ''}
     </div>
     <div class="chem-side">${partsHtml(r.right, rightSvgs)}</div>
   </div>`

@@ -1021,6 +1021,7 @@ console.log('\n=== 4.5b 反应写进 smiles 块 ===')
       arrows: fig ? fig.querySelectorAll('.chem-rxn-arrow, .chem-arrow').length : 0,
       label: fig?.querySelector('.chem-label')?.textContent || '',
       text: fig?.textContent || '',
+      agentsHtml: fig?.querySelector('.chem-agents')?.innerHTML || '',
       err: fig?.querySelector('.chem-error')?.textContent || ''
     }
   })
@@ -1028,6 +1029,7 @@ console.log('\n=== 4.5b 反应写进 smiles 块 ===')
   ok('反应式有箭头', (rxn?.arrows || 0) > 0, JSON.stringify({ arrows: rxn?.arrows, err: rxn?.err }))
   ok('原代码块已被替换', rxn?.preLeft === false, JSON.stringify(rxn))
   ok('试剂 H2/Ni 出现在图上', /H2|Ni/.test(rxn?.text || ''), (rxn?.text || '').slice(0, 60))
+  ok('箭头上的 H2 渲染成下标', /H<sub>2<\/sub>/.test(rxn?.agentsHtml || ''), rxn?.agentsHtml)
 }
 
 console.log('\n=== 4.6 单分子朝向 / 空间利用率 ===')
