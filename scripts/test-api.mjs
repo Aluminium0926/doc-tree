@@ -52,6 +52,15 @@ const mock = http.createServer(async (req, res) => {
     ? lastUser.content.filter((p) => p.type === 'text').map((p) => p.text).join(' ')
     : String(lastUser?.content || '')
   const scripted = lastUserText.match(/\[\[tool:(\w+):(\d+)\]\]/)
+  // [[empty]]：模拟「只输出思考、正文为空」的推理模型，验证服务端会重试
+  const nudged = (body.messages || []).some((m) => typeof m.content === 'string' && m.content.includes('只输出了思考过程'))
+  if (body.stream && lastUserText.includes('[[empty]]') && !nudged) {
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: '先想一下这个问题……（模拟 4k 思考）' } }] })}\n\n`)
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'length' }], usage: { prompt_tokens: 20, completion_tokens: 4096 } })}\n\n`)
+    res.write('data: [DONE]\n\n')
+    return res.end()
+  }
   const hasToolMsg = (body.messages || []).some((m) => m.role === 'tool')
   if (scripted && !hasToolMsg) {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
@@ -364,6 +373,17 @@ console.log('\n=== 6.6 纯图页（无文字层）能主动读图 ===')
   ok('read_page 遇到无文字层自动补截图', partsOf().filter((p) => p.type === 'image_url').length >= 2, JSON.stringify(partsOf().map((p) => p.type)))
 
   await fsp.writeFile(cfgPath, cfgBefore)
+}
+
+console.log('\n=== 6.7 只输出思考、正文为空时会重试 ===')
+{
+  const r = await sse('/api/ask', { docId: docA, question: '[[empty]] 空正文测试', anchor: { kind: 'doc', page: 1, quote: '' } })
+  eq('空正文提问 200', r.status, 200)
+  const node = r.events.find((e) => e.type === 'done')?.node
+  ok('重试后有正文', Boolean(node?.answer) && !String(node.answer).startsWith('（模型只输出了思考过程'), String(node?.answer).slice(0, 40))
+  const nudged = (lastLlmPayload?.messages || []).some((m) => typeof m.content === 'string' && m.content.includes('只输出了思考过程'))
+  ok('重试时给了「直接作答」的提醒', nudged === true)
+  ok('输出上限提高（max_tokens ≥ 8192）', Number(lastLlmPayload?.max_tokens) >= 8192, String(lastLlmPayload?.max_tokens))
 }
 
 console.log('\n=== 7. 树 / 分组 / 导出 / 高亮 / 指令 ===')
