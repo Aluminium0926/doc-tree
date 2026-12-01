@@ -47,6 +47,19 @@ const mock = http.createServer(async (req, res) => {
     res.writeHead(200, { 'content-type': 'application/json' })
     return res.end(JSON.stringify({ choices: [{ message: { content: '（模拟摘要）' } }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }))
   }
+  // [[tool:name:page]]：让假模型发起一次工具调用（用于验证工具结果里的页图）
+  const lastUserText = Array.isArray(lastUser?.content)
+    ? lastUser.content.filter((p) => p.type === 'text').map((p) => p.text).join(' ')
+    : String(lastUser?.content || '')
+  const scripted = lastUserText.match(/\[\[tool:(\w+):(\d+)\]\]/)
+  const hasToolMsg = (body.messages || []).some((m) => m.role === 'tool')
+  if (scripted && !hasToolMsg) {
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: scripted[1], arguments: JSON.stringify({ page: Number(scripted[2]) }) } }] } }] })}\n\n`)
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] })}\n\n`)
+    res.write('data: [DONE]\n\n')
+    return res.end()
+  }
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
   for (const piece of [text.slice(0, 6), text.slice(6)]) {
     res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: piece } }] })}\n\n`)
@@ -315,6 +328,42 @@ console.log('\n=== 6.5 随问题附带的图片 ===')
   })
   eq('超长图片被忽略但仍能提问', c.status, 200)
   ok('超长图片没有送给模型', !partsOf().some((p) => p.type === 'image_url'))
+}
+
+console.log('\n=== 6.6 纯图页（无文字层）能主动读图 ===')
+{
+  const cfgPath = path.join(DATA, 'config.json')
+  const cfgBefore = await fsp.readFile(cfgPath, 'utf8')
+  const { PDFDocument, rgb } = await import('pdf-lib')
+  const pdf = await PDFDocument.create()
+  for (const shade of [0.9, 0.3]) {
+    const page = pdf.addPage([300, 200])
+    page.drawRectangle({ x: 20, y: 20, width: 260, height: 160, color: rgb(shade, 0.3, 0.2) })
+    page.drawRectangle({ x: 60, y: 60, width: 120, height: 60, color: rgb(0.1, 0.5, 0.8) })
+  }
+  const pdfBytes = Buffer.from(await pdf.save())
+  await fsp.writeFile(cfgPath, JSON.stringify({ baseUrl: MOCK, apiKey: 'sk-test', model: 'mock', visionModel: 'mock', pageImage: 'auto' }))
+
+  const imp = await fetch(`${BASE}/api/import`, {
+    method: 'POST',
+    headers: { ...CLIENT, 'x-filename': 'scanned.pdf', 'content-type': 'application/pdf' },
+    body: pdfBytes
+  })
+  const blankDoc = (await imp.json()).doc
+  ok('导入无文字层 PDF', Boolean(blankDoc?.id) && blankDoc.pages === 2, JSON.stringify(blankDoc))
+
+  const partsOf = () => (lastLlmPayload?.messages || []).flatMap((m) => (Array.isArray(m.content) ? m.content : []))
+  const a = await sse('/api/ask', { docId: blankDoc.id, question: '[[tool:read_page_image:2]] 第 2 页讲了什么', anchor: { kind: 'doc', page: 1, quote: '' } })
+  eq('read_page_image 提问 200', a.status, 200)
+  const imgParts = partsOf().filter((p) => p.type === 'image_url')
+  ok('模型主动看图：工具结果带截图', imgParts.length >= 2 && String(imgParts.at(-1).image_url?.url || '').startsWith('data:image/png'), JSON.stringify(partsOf().map((p) => p.type)))
+  ok('工具调用被记录', (lastLlmPayload?.messages || []).some((m) => m.role === 'tool'), 'no tool message')
+
+  const b = await sse('/api/ask', { docId: blankDoc.id, question: '[[tool:read_page:2]] 读第二页', anchor: { kind: 'doc', page: 1, quote: '' } })
+  eq('read_page 提问 200', b.status, 200)
+  ok('read_page 遇到无文字层自动补截图', partsOf().filter((p) => p.type === 'image_url').length >= 2, JSON.stringify(partsOf().map((p) => p.type)))
+
+  await fsp.writeFile(cfgPath, cfgBefore)
 }
 
 console.log('\n=== 7. 树 / 分组 / 导出 / 高亮 / 指令 ===')
