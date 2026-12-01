@@ -54,6 +54,22 @@ const mock = http.createServer(async (req, res) => {
   const scripted = lastUserText.match(/\[\[tool:(\w+):(\d+)\]\]/)
   // [[empty]]：模拟「只输出思考、正文为空」的推理模型，验证服务端会重试
   const nudged = (body.messages || []).some((m) => typeof m.content === 'string' && m.content.includes('只输出了思考过程'))
+  // [[truncate]]：模拟回答被 max_tokens 截断，验证服务端会自动续写
+  const truncNudged = (body.messages || []).some((m) => typeof m.content === 'string' && m.content.includes('长度限制被截断'))
+  if (body.stream && truncNudged) {
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: '第二段内容。' } }] })}\n\n`)
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 5 } })}\n\n`)
+    res.write('data: [DONE]\n\n')
+    return res.end()
+  }
+  if (body.stream && lastUserText.includes('[[truncate]]') && !truncNudged) {
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: '第一段内容。' } }] })}\n\n`)
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'length' }], usage: { prompt_tokens: 10, completion_tokens: 8192 } })}\n\n`)
+    res.write('data: [DONE]\n\n')
+    return res.end()
+  }
   if (body.stream && lastUserText.includes('[[empty]]') && !nudged) {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
     res.write(`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: '先想一下这个问题……（模拟 4k 思考）' } }] })}\n\n`)
@@ -384,6 +400,17 @@ console.log('\n=== 6.7 只输出思考、正文为空时会重试 ===')
   const nudged = (lastLlmPayload?.messages || []).some((m) => typeof m.content === 'string' && m.content.includes('只输出了思考过程'))
   ok('重试时给了「直接作答」的提醒', nudged === true)
   ok('输出上限提高（max_tokens ≥ 8192）', Number(lastLlmPayload?.max_tokens) >= 8192, String(lastLlmPayload?.max_tokens))
+}
+
+console.log('\n=== 6.8 回答被长度截断时自动续写 ===')
+{
+  const r = await sse('/api/ask', { docId: docA, question: '[[truncate]] 写一段很长的回答', anchor: { kind: 'doc', page: 1, quote: '' } })
+  eq('截断场景提问 200', r.status, 200)
+  const node = r.events.find((e) => e.type === 'done')?.node
+  ok('两段内容都拿到了', String(node?.answer || '').includes('第一段内容') && String(node?.answer || '').includes('第二段内容'), String(node?.answer))
+  const continued = (lastLlmPayload?.messages || []).some((m) => typeof m.content === 'string' && m.content.includes('长度限制被截断'))
+  ok('续写时给了「从断点继续」的提醒', continued === true)
+  ok('续写请求预算 ≥ 8192', Number(lastLlmPayload?.max_tokens) >= 8192, String(lastLlmPayload?.max_tokens))
 }
 
 console.log('\n=== 7. 树 / 分组 / 导出 / 高亮 / 指令 ===')
