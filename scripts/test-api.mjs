@@ -54,6 +54,15 @@ const mock = http.createServer(async (req, res) => {
   const scripted = lastUserText.match(/\[\[tool:(\w+):(\d+)\]\]/)
   // [[empty]]：模拟「只输出思考、正文为空」的推理模型，验证服务端会重试
   const nudged = (body.messages || []).some((m) => typeof m.content === 'string' && m.content.includes('只输出了思考过程'))
+  // [[longthink]]：模拟很长的思考过程（> 6000 字），验证存盘不再截断
+  if (body.stream && lastUserText.includes('[[longthink]]')) {
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: '思'.repeat(7000) } }] })}\n\n`)
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: '答案。' } }] })}\n\n`)
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 9000 } })}\n\n`)
+    res.write('data: [DONE]\n\n')
+    return res.end()
+  }
   // [[truncate]]：模拟回答被 max_tokens 截断，验证服务端会自动续写
   const truncNudged = (body.messages || []).some((m) => typeof m.content === 'string' && m.content.includes('长度限制被截断'))
   if (body.stream && truncNudged) {
@@ -411,6 +420,15 @@ console.log('\n=== 6.8 回答被长度截断时自动续写 ===')
   const continued = (lastLlmPayload?.messages || []).some((m) => typeof m.content === 'string' && m.content.includes('长度限制被截断'))
   ok('续写时给了「从断点继续」的提醒', continued === true)
   ok('续写请求预算 ≥ 8192', Number(lastLlmPayload?.max_tokens) >= 8192, String(lastLlmPayload?.max_tokens))
+}
+
+console.log('\n=== 6.9 思考过程不再截到 6000 字 ===')
+{
+  const r = await sse('/api/ask', { docId: docA, question: '[[longthink]] 长思考测试', anchor: { kind: 'doc', page: 1, quote: '' } })
+  eq('长思考提问 200', r.status, 200)
+  const node = r.events.find((e) => e.type === 'done')?.node
+  ok('思考过程完整保存（> 6000 字）', String(node?.reasoning || '').length > 6000, String(node?.reasoning?.length))
+  ok('正文仍然正常', String(node?.answer || '').includes('答案'), String(node?.answer))
 }
 
 console.log('\n=== 7. 树 / 分组 / 导出 / 高亮 / 指令 ===')
