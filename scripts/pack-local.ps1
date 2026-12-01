@@ -1,4 +1,4 @@
-# 手工组 Windows 便携包（不依赖 rcedit）
+﻿# 手工组 Windows 便携包（不依赖 rcedit）
 # 用途：electron-packager 在本机修改 exe 版本资源会失败（rcedit: Unable to commit changes），
 # 退而求其次：直接用本地 Electron 运行时 + build/stage 里的应用文件组装。
 # 代价：DocTree.exe 的文件属性里产品名/版本仍是 Electron（功能不受影响，应用内版本来自 state.js）。
