@@ -6,8 +6,9 @@
 - 后端：Node 原生 http；`server.mjs` 只做路由，业务在 `lib/`
 - 桌面壳：Electron（`desktop/main.cjs`）
 - 模型：任意 OpenAI 兼容端点；默认 `deepseek-flash`（V4.1-Flash，原生多模态，截图提问直接可用）
+- 主题：固定浅色
 - 数据：全部存在本机 `data/`
-- 版本：**UI v193 / APP 1.2.1**（发布记录见 [docs/RELEASE-v1.2.1.md](docs/RELEASE-v1.2.1.md)；各版本变更在 `docs/`）
+- 版本：**UI v194 / APP 1.3.0**（发布记录见 [docs/RELEASE-v1.3.0.md](docs/RELEASE-v1.3.0.md)；各版本变更在 `docs/`）
 
 ![演示](docs/demo.png)
 
@@ -19,7 +20,7 @@
 
 ## 适配不同学科
 
-同一套阅读 + 追问树，对代码和化学式都能直接排版（浅色主题）：
+同一套阅读 + 追问树，对代码和化学式都能直接排版：
 
 | Python 课程（代码讲解） | 有机化学（反应式） |
 |---|---|
