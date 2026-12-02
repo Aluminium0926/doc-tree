@@ -1,8 +1,8 @@
 /* 全局状态与版本常量（从 app.js 抽出，供各模块共享同一份 S） */
 export const EFFORT_IDS = ['low', 'high', 'max']
 export const EFFORT_LABELS = ['轻', '标准', '深度']
-export const UI_VERSION = 'v193'
-export const APP_VERSION = '1.2.1'
+export const UI_VERSION = 'v194'
+export const APP_VERSION = '1.3.0'
 console.log('[DocTree] UI', UI_VERSION)
 
 export const S = {

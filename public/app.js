@@ -1,4 +1,4 @@
-import { enhanceChemBlocks } from './chem.js?v=1.2.1'
+import { enhanceChemBlocks } from './chem.js?v=1.3.0'
 import { $, esc, trunc, formatTokens, usageLine } from './modules/util.js'
 import { renderMarkdown, enhanceCodeBlocks } from './modules/markdown.js'
 import { apiFetch, apiJson, apiStream, uploadFile, fileUrl, exportUrl } from './modules/api.js'
@@ -47,7 +47,6 @@ function initTheme() {
     angleV.textContent = cur.angle + '°'
     alphaEl.value = cur.alpha
     alphaV.textContent = cur.alpha + '%'
-    document.querySelectorAll('#tp-mode button').forEach((b) => b.classList.toggle('on', b.dataset.mode === cur.mode))
     document
       .querySelectorAll('#tp-presets button')
       .forEach((b) => b.classList.toggle('on', b.dataset.color.toLowerCase() === String(cur.color).toLowerCase()))
@@ -72,7 +71,6 @@ function initTheme() {
     if (!pop.hidden && !pop.contains(e.target) && !btn.contains(e.target)) pop.hidden = true
   })
   colorEl.addEventListener('input', () => commit({ color: colorEl.value }))
-  document.querySelectorAll('#tp-mode button').forEach((b) => b.addEventListener('click', () => commit({ mode: b.dataset.mode })))
   document.querySelectorAll('#tp-presets button').forEach((b) => b.addEventListener('click', () => commit({ color: b.dataset.color })))
   gradEl.addEventListener('change', () => commit({ gradient: gradEl.checked }))
   angleEl.addEventListener('input', () => commit({ angle: Number(angleEl.value) }))

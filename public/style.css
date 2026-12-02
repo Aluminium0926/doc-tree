@@ -1,22 +1,22 @@
 :root {
-  --bg: #1b2330;
-  --panel: #212a37;
-  --panel-2: #262f3e;
-  --panel-3: #2d3747;
-  --line: #333c4c;
-  --line-2: #3e4859;
-  --text: #e9edf5;
-  --dim: #8b95a9;
-  --dim-2: #667085;
+  --bg: #f6f7fc;
+  --panel: #ffffff;
+  --panel-2: #f0f2f8;
+  --panel-3: #e8ebf3;
+  --line: #d3d8e2;
+  --line-2: #bcc3d1;
+  --text: #14171f;
+  --dim: #5c6473;
+  --dim-2: #7c8493;
   --accent: #6d8dff;
   --accent-2: #93aaff;
   --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
   --err: #f87171;
   --radius: 12px;
-  --shadow: 0 14px 34px rgba(0, 0, 0, 0.45);
+  --shadow: 0 10px 26px rgba(15, 23, 42, 0.12);
   --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
 
-  --quote: #4a5261;
+  --quote: #5c6473;
   --accent-deep: #4d6bff;
   --accent-line: #2f4370;
   --accent-contrast: #08102a;

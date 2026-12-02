@@ -132,9 +132,14 @@ console.log('\n=== 1. 加载 / 版本 ===')
   const st = await (await fetch(`${BASE}/api/state`)).json()
   ok('服务端版本一致', st.serverVersion === pkg.version, st.serverVersion)
 ok('页面没有 JS 报错', pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '))
-  const bgToken = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim())
-  const bgL = Number((bgToken.match(/([\d.]+)%\)/) || [])[1] || 0)
-  ok('深色背景不是近黑（L ≥ 11%）', bgL >= 11, bgToken)
+  const theme = await page.evaluate(() => ({
+    bg: getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(),
+    mode: document.documentElement.dataset.mode,
+    colorScheme: document.documentElement.style.colorScheme
+  }))
+  const bgL = Number((theme.bg.match(/([\d.]+)%\)/) || [])[1] || 0)
+  ok('固定浅色主题（不再有深色模式）', theme.mode === 'light' && theme.colorScheme === 'light', JSON.stringify(theme))
+  ok('浅色背景够亮（L ≥ 90%）', bgL >= 90, theme.bg)
   ok('模块化：app.js 引用了 modules/', js.includes('./modules/util.js') && js.includes('./modules/api.js'))
   // v170 焦点规则：只有鼠标点输入框区域才聚焦，启动时不再自动抢焦点
   ok('启动后焦点不在输入框（等用户点）', (await ae()) !== 'q', await ae())

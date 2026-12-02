@@ -3,7 +3,7 @@
 ;(function () {
   const KEY = 'dt:theme'
   const BASE = document.currentScript && document.currentScript.src ? new URL('./', document.currentScript.src).href : new URL('./', location.href).href
-  const DEFAULT = { mode: 'dark', color: '#6d8dff', gradient: false, angle: 135, alpha: 100 }
+  const DEFAULT = { mode: 'light', color: '#6d8dff', gradient: false, angle: 135, alpha: 100 }
 
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v))
 
@@ -88,7 +88,8 @@
   }
 
   function derive(opt) {
-    const mode = opt.mode === 'light' ? 'light' : 'dark'
+    // v1.3.0：只保留浅色主题，忽略历史设置里的 mode
+    const mode = 'light'
     const alpha = clamp(Number(opt.alpha ?? 100) / 100, 0.55, 1)
     const rgb = hexToRgb(opt.color)
     const [h0, s0] = rgbToHsl(rgb)
@@ -172,16 +173,16 @@
     const { tokens, mode, alpha } = derive(o)
     const root = document.documentElement
     for (const [k, v] of Object.entries(tokens)) root.style.setProperty(`--${k}`, v)
-    root.dataset.mode = mode
+    root.dataset.mode = 'light'
     root.dataset.glass = alpha < 0.995 ? '1' : '0'
-    root.style.colorScheme = mode
+    root.style.colorScheme = 'light'
     const hl = document.getElementById('hljs-theme')
     if (hl) {
-      const want = mode === 'light' ? 'atom-one-light.min.css' : 'atom-one-dark.min.css'
+      const want = 'atom-one-light.min.css'
       if (!hl.href.endsWith(want)) hl.href = new URL('vendor/highlight/' + want, BASE).href
     }
     const meta = document.querySelector('meta[name="theme-color"]')
-    if (meta) meta.setAttribute('content', mode === 'light' ? '#f7f8fc' : '#0a0c11')
+    if (meta) meta.setAttribute('content', '#f7f8fc')
     return o
   }
 
