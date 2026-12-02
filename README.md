@@ -7,9 +7,15 @@
 - 桌面壳：Electron（`desktop/main.cjs`）
 - 模型：任意 OpenAI 兼容端点；默认 `deepseek-flash`（V4.1-Flash，原生多模态，截图提问直接可用）
 - 数据：全部存在本机 `data/`
-- 版本：**UI v178 / APP 1.0.68**（变更见 [docs/v153-upgrade.md](docs/v153-upgrade.md) 与 [docs/v154-regression-fixes.md](docs/v154-regression-fixes.md)）
+- 版本：**UI v193 / APP 1.2.1**（发布记录见 [docs/RELEASE-v1.2.1.md](docs/RELEASE-v1.2.1.md)；各版本变更在 `docs/`）
 
 ![演示](docs/demo.png)
+
+左边文档、右边追问树：每个回答都是一个节点，可以继续划词分叉。
+
+![追问树结构图](docs/treeview-demo.png)
+
+树状图：节点用模型总结的**知识点短标题**显示，点击任意节点会定位回右侧对应回答。
 
 ## 桌面版
 
