@@ -9,6 +9,12 @@
 | Windows | `DocTree-v1.3.0-win32-x64.zip` |
 | Android | `DocTree-v1.3.0-android.apk`（versionCode 10300） |
 | 浏览器 / PWA | `DocTree-v1.3.0-web.zip` |
+| macOS（Apple Silicon） | `DocTree-darwin-arm64.zip`（或 `.dmg`） |
+| macOS（Intel） | `DocTree-darwin-x64.zip`（或 `.dmg`） |
+
+macOS 包由 GitHub Actions 在 macOS runner 上构建（也是 **1.3.0 / 浅色主题**），**未签名、未公证**：
+首次打开会提示「无法验证开发者」，右键 → 打开，或执行
+`xattr -dr com.apple.quarantine /Applications/DocTree.app`。
 
 校验值见 `SHA256SUMS.txt`。
 

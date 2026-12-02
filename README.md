@@ -43,6 +43,14 @@ release\DocTree-win32-x64\DocTree.exe
 - 内置本地服务随机端口，只监听 127.0.0.1；关闭窗口即退出
 - 端口/数据目录都是独立的，可以和网页版同时开
 
+### macOS
+
+`v194` 发布里带 macOS 包（CI 在 macOS runner 上构建，**未签名**）：
+
+- Apple Silicon：`DocTree-darwin-arm64.zip` / `.dmg`
+- Intel：`DocTree-darwin-x64.zip` / `.dmg`
+- 首次打开若被 Gatekeeper 拦：右键 → 打开，或 `xattr -dr com.apple.quarantine /Applications/DocTree.app`
+
 网页版仍可用（`start.bat`），两者互不影响。
 
 ## 快速开始
