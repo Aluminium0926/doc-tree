@@ -40,6 +40,7 @@ for (const file of versionFiles) {
         .replace(/const UI_VERSION = '[^']+'/, `const UI_VERSION = '${ui}'`)
         .replace(/const APP_VERSION = '[^']+'/, `const APP_VERSION = '${version}'`)
         .replace(/chem\.js\?v=[\d.]+/g, `chem.js?v=${version}`)
+        .replace(/plot\.js\?v=[\d.]+/g, `plot.js?v=${version}`)
     )
   )
     changed++

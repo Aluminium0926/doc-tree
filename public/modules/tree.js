@@ -5,6 +5,7 @@ import { S } from './state.js'
 import { renderMarkdown, enhanceCodeBlocks } from './markdown.js'
 import { apiFetch } from './api.js'
 import { enhanceChemBlocks } from '../chem.js'
+import { enhancePlotBlocks } from '../plot.js'
 import { toast, uiConfirm, updateChip } from './ui.js'
 
 let deps = {
@@ -180,6 +181,7 @@ export function nodeEl(n, depth, kids) {
   ans.className = 'answer markdown' + (n.status === 'streaming' ? ' streaming' : '')
   ans.innerHTML = renderMarkdown(n.answer || '')
   enhanceChemBlocks(ans)
+  enhancePlotBlocks(ans)
   enhanceCodeBlocks(ans)
   card.appendChild(ans)
 

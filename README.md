@@ -8,7 +8,7 @@
 - 模型：任意 OpenAI 兼容端点；默认 `deepseek-flash`（V4.1-Flash，原生多模态，截图提问直接可用）
 - 主题：固定浅色
 - 数据：全部存在本机 `data/`
-- 版本：**UI v194 / APP 1.3.0**（发布记录见 [docs/RELEASE-v1.3.0.md](docs/RELEASE-v1.3.0.md)；各版本变更在 `docs/`）
+- 版本：**UI v195 / APP 1.4.0**（发布记录见 [docs/RELEASE-v1.4.0.md](docs/RELEASE-v1.4.0.md)；各版本变更在 `docs/`）
 
 ![演示](docs/demo.png)
 
@@ -17,6 +17,12 @@
 ![追问树结构图](docs/treeview-demo.png)
 
 树状图：节点用模型总结的**知识点短标题**显示，点击任意节点会定位回右侧对应回答。
+
+## 函数图
+
+回答里写 ```plot 代码块就会渲染成可缩放的函数图（显函数 + 隐函数，JSXGraph 离线内置）：
+
+![函数图演示](docs/demo-plot.png)
 
 ## 适配不同学科
 

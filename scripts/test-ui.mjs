@@ -997,6 +997,64 @@ ok('Fischer：四行左右基团都在', (fisher?.rows || []).length === 8, (fis
   ok('Fischer：键端贴住基团文字（间隙 ≤2px）', oriented?.gap !== null && Math.abs(oriented.gap) <= 2, 'gap=' + oriented?.gap)
 }
 
+console.log('\n=== 4.8 函数图（plot 块）===')
+{
+  const plotReqs = []
+  page.on('request', (r) => { if (/vendor\/jsxgraph\/jxg\.js/.test(r.url())) plotReqs.push(r.url()) })
+  await page.evaluate(async () => {
+    const mod = await import('/plot.js')
+    window.__plotMod = mod
+    const host = document.createElement('div')
+    host.id = 'plot-host'
+    host.innerHTML =
+      '<pre><code class="language-plot">{"x":[-6,6],"y":[-2,4],"curves":[{"fn":"sin(x)","label":"sin x"},{"fn":"x^2/4","label":"x^2/4"}]}</code></pre>' +
+      '<pre><code class="language-plot">{"x":[-4,4],"y":[-4,4],"curves":[{"eq":"x^2+y^2=4","label":"circle"}]}</code></pre>' +
+      '<pre><code class="language-plot">{"curves":[{"fn":"alert(1)"}]}</code></pre>'
+    document.body.appendChild(host)
+    mod.enhancePlotBlocks(host)
+  })
+
+  let info = null
+  for (let i = 0; i < 40; i++) {
+    await sleep(250)
+    info = await page.evaluate(() => {
+      const figs = [...document.querySelectorAll('#plot-host .plot-figure')]
+      if (figs.filter((f) => f.dataset.state === 'done').length < 2) return null
+      return {
+        figs: figs.length,
+        boards: document.querySelectorAll('#plot-host .plot-figure svg').length,
+        legends: [...document.querySelectorAll('#plot-host .plot-legend')].map((x) => x.textContent),
+        errors: [...document.querySelectorAll('#plot-host .plot-error')].map((e) => e.textContent),
+        keptPre: Boolean(document.querySelector('#plot-host .plot-error + pre')),
+        strokes: [...document.querySelectorAll('#plot-host .plot-figure svg path')].map((p) => p.getAttribute('stroke')).filter(Boolean),
+        implicitPaths: figs[1]?.querySelectorAll('svg path').length || 0
+      }
+    })
+    if (info) break
+  }
+  ok('plot 块渲染成图（2 个）', (info?.boards || 0) >= 2, JSON.stringify(info?.boards))
+  ok('显式函数画出两条曲线（颜色区分）', (info?.strokes || []).includes('#6d8dff') && (info?.strokes || []).includes('#f59e0b'), JSON.stringify((info?.strokes || []).slice(0, 8)))
+  ok('隐函数（圆）画出来了', (info?.implicitPaths || 0) >= 3, String(info?.implicitPaths))
+  ok('图例显示 label', (info?.legends || []).includes('sin x') && (info?.legends || []).includes('circle'), JSON.stringify(info?.legends))
+  ok('非法表达式降级为错误提示', (info?.errors || []).some((e) => e.includes('不支持')), JSON.stringify(info?.errors))
+  ok('非法块保留原始代码', info?.keptPre === true)
+  ok('JSXGraph 只加载一次', plotReqs.length === 1, String(plotReqs.length))
+
+  const freed = await page.evaluate(async () => {
+    const old = document.querySelector('#plot-host .plot-figure')
+    const board = old?.__board
+    old?.remove()
+    const host2 = document.createElement('div')
+    host2.id = 'plot-host2'
+    host2.innerHTML = '<pre><code class="language-plot">{"curves":[{"fn":"cos(x)"}]}</code></pre>'
+    document.body.appendChild(host2)
+    window.__plotMod.enhancePlotBlocks(host2)
+    await new Promise((r) => setTimeout(r, 800))
+    return { oldFreed: !board || !board.containerObj?.isConnected }
+  })
+  ok('重渲染时释放旧 board', freed.oldFreed === true, JSON.stringify(freed))
+}
+
 console.log('\n=== 4.5b 反应写进 smiles 块 ===')
 {
   const rxn = await page.evaluate(async () => {

@@ -18,16 +18,18 @@
 
   --quote: #5c6473;
   --accent-deep: #4d6bff;
-  --accent-line: #2f4370;
-  --accent-contrast: #08102a;
-  --ok: #3ddc97;
-  --ok-bg: #26302a;
-  --warn: #ffa726;
-  --err-bg: #3a1f24;
-  --err-line: #6b2c34;
-  --code-bg: #171b22;
-  --code-head: #12161c;
-  --code-line: #262e3b;
+  --accent-line: #b9c6f8;
+  --accent-contrast: #ffffff;
+  --ok: #15803d;
+  --ok-bg: #dcfce7;
+  --warn: #b45309;
+  --err-bg: #fef2f2;
+  --err-line: #fecaca;
+  --code-bg: #f6f8fa;
+  --code-head: #eef1f5;
+  --code-line: #e1e6ee;
+  --code-text: #24292f;
+  --code-dim: #6e7781;
   --paper: #ffffff;
   --paper-text: #1a1d24;
   --paper-muted: #5b6472;
@@ -1240,6 +1242,34 @@ select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-s
 #tree.is-switching { visibility: hidden; }
 
 /* 化学结构 / 反应式 */
+.plot-figure {
+  margin: 12px 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  overflow: hidden;
+}
+.plot-canvas { position: relative; width: 100%; min-height: 160px; }
+.plot-canvas .JXGtext { font-family: inherit !important; }
+.plot-loading, .plot-error { padding: 18px 16px; font-size: 13px; color: var(--dim); }
+.plot-error { color: var(--err); }
+.plot-figure > pre { margin: 0; padding: 10px 14px; border-top: 1px solid var(--line); background: var(--code-bg); color: var(--code-text); font-size: 12px; overflow: auto; }
+.plot-title { padding: 10px 14px 0; font-size: 13px; font-weight: 600; color: var(--text); }
+.plot-cap {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 6px 10px; border-top: 1px solid var(--line); background: var(--panel-2);
+  font-size: 12px; color: var(--dim);
+}
+.plot-legends { display: inline-flex; flex-wrap: wrap; gap: 10px; }
+.plot-legend { display: inline-flex; align-items: center; gap: 5px; }
+.plot-legend i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.plot-tools { display: inline-flex; gap: 6px; flex: none; }
+.plot-tools button {
+  border: 1px solid var(--line); background: var(--panel); color: var(--dim);
+  border-radius: 6px; padding: 2px 8px; font-size: 11px; cursor: pointer;
+}
+.plot-tools button:hover { color: var(--text); border-color: var(--line-2); }
+
 .chem-figure { margin: 14px 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #fff; }
 .chem-canvas { padding: 10px 8px; display: flex; justify-content: center; align-items: center; min-height: 120px; overflow-x: auto; }
 .chem-canvas svg { max-width: 100%; height: auto; display: block; }

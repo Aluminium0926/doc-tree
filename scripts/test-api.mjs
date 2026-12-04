@@ -431,6 +431,15 @@ console.log('\n=== 6.9 思考过程不再截到 6000 字 ===')
   ok('正文仍然正常', String(node?.answer || '').includes('答案'), String(node?.answer))
 }
 
+console.log('\n=== 6.10 提示词包含函数图规则 ===')
+{
+  const a = await sse('/api/ask', { docId: docA, question: '画一下 sin x', anchor: { kind: 'doc', page: 1, quote: '' } })
+  eq('画图提问 200', a.status, 200)
+  const system = (lastLlmPayload?.messages || []).filter((m) => m.role === 'system').map((m) => String(m.content || '')).join('\n')
+  ok('系统提示词教模型用 plot 块', system.includes('plot') && system.includes('fn'), system.slice(0, 80))
+  ok('提示词给出隐函数写法', system.includes('eq'), 'no eq')
+}
+
 console.log('\n=== 7. 树 / 分组 / 导出 / 高亮 / 指令 ===')
 {
   // 再问一次，产生父子节点，然后删父节点看子节点是否一起没

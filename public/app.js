@@ -1,4 +1,5 @@
-import { enhanceChemBlocks } from './chem.js?v=1.3.0'
+import { enhanceChemBlocks } from './chem.js?v=1.4.0'
+import { enhancePlotBlocks } from './plot.js?v=1.4.0'
 import { $, esc, trunc, formatTokens, usageLine } from './modules/util.js'
 import { renderMarkdown, enhanceCodeBlocks } from './modules/markdown.js'
 import { apiFetch, apiJson, apiStream, uploadFile, fileUrl, exportUrl } from './modules/api.js'
@@ -1404,6 +1405,7 @@ function renderTextDoc() {
   if (S.doc.kind === 'md' || S.doc.kind === 'pptx') {
     sheet.innerHTML = renderMarkdown(text)
     enhanceChemBlocks(sheet)
+    enhancePlotBlocks(sheet)
   enhanceCodeBlocks(sheet)
   } else {
     sheet.innerHTML = text
