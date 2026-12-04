@@ -154,8 +154,9 @@ function initBoard(JXG, canvas, spec) {
     grid: spec.grid,
     showCopyright: false,
     showNavigation: false,
-    pan: { enabled: true, needTwoFingers: false },
-    zoom: { wheel: true, needshift: false, min: 0.02, max: 500 },
+    // 左键按住拖动即可平移；滚轮缩放由下面的 zoomAtCenter 接管（以画布中心为锚点）
+    pan: { enabled: true, needShift: false, needTwoFingers: false },
+    zoom: { enabled: false, wheel: false },
     defaultAxes: { strokeColor: '#94a3b8', highlight: false, strokeWidth: 1 },
     defaultGrid: { strokeColor: '#e2e8f0', highlight: false },
     default: { color: '#334155', highlightStrokeColor: '#6d8dff' }
@@ -183,6 +184,17 @@ function initBoard(JXG, canvas, spec) {
     canvas.parentElement.insertBefore(t, canvas)
   }
   return board
+}
+
+function zoomAtCenter(board, factor) {
+  const [x1, y1, x2, y2] = board.getBoundingBox()
+  const cx = (x1 + x2) / 2
+  const cy = (y1 + y2) / 2
+  const w = Math.abs(x2 - x1) * factor
+  const h = Math.abs(y1 - y2) * factor
+  // 防止缩到 0 或者放大到天文数字
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w < 1e-4 || h < 1e-4 || w > 1e7 || h > 1e7) return
+  board.setBoundingBox([cx - w / 2, cy + h / 2, cx + w / 2, cy - h / 2], false)
 }
 
 function svgOf(board) {
@@ -247,6 +259,16 @@ async function renderOne(fig, canvas, spec, raw) {
     const w = canvas.clientWidth || 600
     canvas.style.width = w + 'px'
     const board = initBoard(JXG, canvas, spec)
+    canvas.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault()
+        // deltaY > 0 缩小，< 0 放大；用指数保证连续缩放的步长稳定
+        const factor = Math.min(2, Math.max(0.5, Math.exp(e.deltaY * 0.0015)))
+        zoomAtCenter(board, factor)
+      },
+      { passive: false }
+    )
     boards.add(board)
     fig.__board = board
     wireTools(fig, board, spec, raw)

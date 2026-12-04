@@ -1040,6 +1040,40 @@ console.log('\n=== 4.8 函数图（plot 块）===')
   ok('非法块保留原始代码', info?.keptPre === true)
   ok('JSXGraph 只加载一次', plotReqs.length === 1, String(plotReqs.length))
 
+  // 交互：按住拖动平移 / 滚轮以中心为锚点缩放
+  await page.evaluate(() => document.querySelector('#plot-host .plot-figure')?.scrollIntoView({ block: 'center' }))
+  await sleep(400)
+  const start = await page.evaluate(() => {
+    const fig = document.querySelector('#plot-host .plot-figure')
+    const board = fig.__board
+    const canvas = fig.querySelector('.plot-canvas')
+    const r = canvas.getBoundingClientRect()
+    const [x1, y1, x2, y2] = board.getBoundingBox()
+    return { cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, w: Math.abs(x2 - x1), x: r.x + r.width / 2, y: r.y + r.height / 2, scrollY: window.scrollY }
+  })
+  await page.mouse.move(start.x, start.y)
+  await page.mouse.down()
+  await page.mouse.move(start.x + 90, start.y + 40, { steps: 8 })
+  await page.mouse.up()
+  await sleep(300)
+  const afterDrag = await page.evaluate(() => {
+    const [x1, y1, x2, y2] = document.querySelector('#plot-host .plot-figure').__board.getBoundingBox()
+    return { cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, w: Math.abs(x2 - x1) }
+  })
+  ok('按住拖动可以平移', Math.abs(afterDrag.cx - start.cx) > 0.1 || Math.abs(afterDrag.cy - start.cy) > 0.1, JSON.stringify({ start, afterDrag }))
+  ok('平移不改缩放', Math.abs(afterDrag.w - start.w) < 0.05, JSON.stringify({ before: start.w, after: afterDrag.w }))
+
+  await page.mouse.move(start.x + 30, start.y + 20)
+  await page.mouse.wheel({ deltaY: -400 })
+  await sleep(300)
+  const zoomed = await page.evaluate(() => {
+    const [x1, y1, x2, y2] = document.querySelector('#plot-host .plot-figure').__board.getBoundingBox()
+    return { cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, w: Math.abs(x2 - x1), scrollY: window.scrollY }
+  })
+  ok('滚轮以当前中心为原点缩放', Math.abs(zoomed.cx - afterDrag.cx) < 0.05 && Math.abs(zoomed.cy - afterDrag.cy) < 0.05, JSON.stringify({ afterDrag, zoomed }))
+  ok('缩放确实改变了比例', zoomed.w < afterDrag.w * 0.8, JSON.stringify({ before: afterDrag.w, after: zoomed.w }))
+  ok('滚轮缩放不滚动页面', zoomed.scrollY === start.scrollY, JSON.stringify({ before: start.scrollY, after: zoomed.scrollY }))
+
   const freed = await page.evaluate(async () => {
     const old = document.querySelector('#plot-host .plot-figure')
     const board = old?.__board
