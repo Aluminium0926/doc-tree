@@ -179,6 +179,21 @@ export function renderMarkdown(src) {
     return `\u0001F${fences.length - 1}\u0001F`
   })
 
+  // 模型偶尔把标题挤在句尾（"……再汇总框架。## 先说明范围"），marked 会当成普通文字。
+  // 代码块已经抽走；行内代码跳过；只处理 ## 及以上的标题（C# 这种单个 # 不动）。
+  s = s
+    .split('\n')
+    .map((line) =>
+      line
+        .split(/(`[^`]*`)/)
+        .map((seg) => {
+          if (seg.startsWith('`')) return seg
+          return seg.replace(/([^\s#])\s*(#{2,6})(?=\s)/g, (m, prev, hashes) => `${prev}\n\n${hashes}`)
+        })
+        .join('')
+    )
+    .join('\n')
+
   const stash = (tex, display) => {
     store.push({ tex, display })
     return `%%M${store.length - 1}%%`

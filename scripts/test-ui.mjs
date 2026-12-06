@@ -620,6 +620,25 @@ console.log('\n=== 4. Markdown / 外链 / 代码块 ===')
   ok('KaTeX 仍然渲染', res.katex, res.html.slice(0, 120))
 }
 
+console.log('\n=== 4.4b 行内标题会被规范化 ===')
+{
+  const md = await page.evaluate(async () => {
+    const m = await import('/modules/markdown.js')
+    return {
+      inline: m.renderMarkdown('我先检查文档组，再汇总框架。## 先说明范围\n\n正文'),
+      proper: m.renderMarkdown('## 标题\n\n正文'),
+      code: m.renderMarkdown('```js\nconst a = "## 注释"\n```'),
+      csharp: m.renderMarkdown('这里用 C# 语言写。'),
+      teal: m.renderMarkdown('参数是 `a## b` 的写法')
+    }
+  })
+  ok('句尾的 ## 会被拆成独立标题', /<h2[^>]*>先说明范围<\/h2>/.test(md.inline) && !md.inline.includes('## 先说明范围'), md.inline.slice(0, 120))
+  ok('正常标题仍然渲染', /<h2[^>]*>标题<\/h2>/.test(md.proper), md.proper.slice(0, 80))
+  ok('代码块里的 ## 不动', md.code.includes('## 注释'), md.code.slice(0, 120))
+  ok('C# 这种单个 # 不误伤', md.csharp.includes('C#') && !md.csharp.includes('<h1'), md.csharp.slice(0, 80))
+  ok('行内代码里的 ## 不动', md.teal.includes('a## b'), md.teal.slice(0, 120))
+}
+
 console.log('\n=== 4.5 化学：真 RDKit 渲染 / 不再裁剪 / 部分失败不算超时 ===')
 {
   const reaction =
