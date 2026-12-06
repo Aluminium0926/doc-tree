@@ -1,5 +1,5 @@
-import { enhanceChemBlocks } from './chem.js?v=1.4.3'
-import { enhancePlotBlocks } from './plot.js?v=1.4.3'
+import { enhanceChemBlocks } from './chem.js?v=1.4.4'
+import { enhancePlotBlocks } from './plot.js?v=1.4.4'
 import { $, esc, trunc, formatTokens, usageLine } from './modules/util.js'
 import { renderMarkdown, enhanceCodeBlocks } from './modules/markdown.js'
 import { apiFetch, apiJson, apiStream, uploadFile, fileUrl, exportUrl } from './modules/api.js'

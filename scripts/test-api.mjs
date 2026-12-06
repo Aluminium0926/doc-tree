@@ -579,6 +579,28 @@ console.log('\n=== 9. 删除 / 原子写 ===')
   ok('树目录没有 .tmp', !treeDir.some((f) => f.endsWith('.tmp')), treeDir.join(','))
 }
 
+console.log('\n=== 10. 模型能看到提问历史 ===')
+{
+  const imp = await fetch(`${BASE}/api/import`, {
+    method: 'POST',
+    headers: { ...CLIENT, 'x-filename': encodeURIComponent('history.txt') },
+    body: Buffer.from('平衡常数一节：Kp 与 Kc 的换算，以及它们与温度的关系。')
+  })
+  const hdoc = (await imp.json()).doc
+  ok('历史测试文档导入', Boolean(hdoc?.id))
+  await sse('/api/ask', { docId: hdoc.id, question: '第一个问题：什么是平衡常数？', anchor: { kind: 'doc', page: 1, quote: '' } })
+  await sse('/api/ask', { docId: hdoc.id, question: '第二个问题：Kp 和 Kc 怎么换算？', anchor: { kind: 'doc', page: 1, quote: '' } })
+  await sse('/api/ask', { docId: hdoc.id, question: '总结我提问过的所有内容并梳理框架', anchor: { kind: 'doc', page: 1, quote: '' } })
+
+  const all = JSON.stringify(lastLlmPayload?.messages || [])
+  ok('上下文里有【提问历史】', all.includes('【提问历史'), all.slice(0, 80))
+  ok('历史包含之前的提问', all.includes('第一个问题') && all.includes('第二个问题'), 'missing questions')
+  ok('汇总请求有明确指令', all.includes('本轮是汇总请求') && all.includes('不要声称看不到历史'), 'no summary instruction')
+  const histStart = all.indexOf('【提问历史')
+  const hist = histStart >= 0 ? all.slice(histStart) : ''
+  ok('当前问题不重复列进历史', !/总结我提问过的所有内容并梳理框架/.test(hist.slice(0, 2000)), hist.slice(0, 120))
+}
+
 /* ---------------- 收尾 ---------------- */
 mock.close()
 console.log('\n================ API 结果 ================')
