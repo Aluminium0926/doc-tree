@@ -35,12 +35,27 @@ cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 
 echo "[dmg] 创建 $OUT"
-hdiutil create \
-  -volname "$VOL" \
-  -srcfolder "$STAGE" \
-  -ov \
-  -format UDZO \
-  "$OUT" >/dev/null
+# GitHub 的 macOS runner 上 hdiutil 偶发 "Resource temporarily unavailable"（v198 就是这样挂的），
+# 打包本身没问题，重试几次即可。
+try_create() {
+  rm -f "$OUT"
+  hdiutil create \
+    -volname "$VOL" \
+    -srcfolder "$STAGE" \
+    -ov \
+    -format UDZO \
+    "$OUT" >/dev/null
+  hdiutil verify "$OUT"
+}
 
-hdiutil verify "$OUT"
+ok=0
+for i in 1 2 3; do
+  if try_create; then ok=1; break; fi
+  echo "[dmg] 第 $i 次失败（hdiutil 偶发错误），2 秒后重试…" >&2
+  sleep 2
+done
+if [[ "$ok" != "1" ]]; then
+  echo "[dmg] 连续 3 次失败: $OUT" >&2
+  exit 1
+fi
 echo "[dmg] 完成: $OUT ($(du -h "$OUT" | awk '{print $1}'))"

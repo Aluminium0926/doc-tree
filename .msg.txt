@@ -1,0 +1,1 @@
+ci: make-dmg.sh 给 hdiutil 加 3 次重试（v198 的 Resource temporarily unavailable）
