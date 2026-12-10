@@ -1,1 +1,0 @@
-fix: make-dmg.sh 被写成 CRLF 导致 macOS 上 set -o pipefail 失效；加 .gitattributes 固定 shell 脚本 LF

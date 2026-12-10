@@ -1,0 +1,7 @@
+DocTree v1.4.5 / UI v200
+构建时间: 2026-12-10
+基线: 1.4.4 (v199)
+本次: 包体瘦身（移走 pdfjs-dist/katex 到 devDeps、locale 只留 4 个、pdfjs 目录裁剪）
+Windows: 401.4 MB 解压 / 170.6 MB zip（原 526.1 / 208.6）
+测试: API 138 + UI 172；裁剪包单独验证过 PDF 渲染
+安装版: 已更新到 1.4.5
