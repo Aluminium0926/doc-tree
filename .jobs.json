@@ -1,0 +1,382 @@
+{
+  "total_count": 4,
+  "jobs": [
+    {
+      "id": 148888743893,
+      "run_id": 48469173324,
+      "workflow_name": "release",
+      "head_branch": "v200",
+      "run_url": "https://api.github.com/repos/Aluminium0926/doc-tree/actions/runs/48469173324",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOVqyVNM8AAAAiqnXv1Q",
+      "head_sha": "e3c9e0e22c4f02e8ec132723a01fd035605b881b",
+      "url": "https://api.github.com/repos/Aluminium0926/doc-tree/actions/jobs/148888743893",
+      "html_url": "https://github.com/Aluminium0926/doc-tree/actions/runs/48469173324/job/148888743893",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-10T04:04:27Z",
+      "started_at": "2026-12-10T04:04:30Z",
+      "completed_at": "2026-12-10T04:04:46Z",
+      "name": "web",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-10T04:04:30Z",
+          "completed_at": "2026-12-10T04:04:31Z"
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-10T04:04:31Z",
+          "completed_at": "2026-12-10T04:04:33Z"
+        },
+        {
+          "name": "Run actions/setup-node@v4",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-10T04:04:33Z",
+          "completed_at": "2026-12-10T04:04:34Z"
+        },
+        {
+          "name": "Run npm ci --legacy-peer-deps",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-10T04:04:34Z",
+          "completed_at": "2026-12-10T04:04:38Z"
+        },
+        {
+          "name": "Run node mobile/build.mjs",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-10T04:04:38Z",
+          "completed_at": "2026-12-10T04:04:39Z"
+        },
+        {
+          "name": "压缩",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-10T04:04:39Z",
+          "completed_at": "2026-12-10T04:04:40Z"
+        },
+        {
+          "name": "Run actions/upload-artifact@v4",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-10T04:04:40Z",
+          "completed_at": "2026-12-10T04:04:41Z"
+        },
+        {
+          "name": "Post Run actions/setup-node@v4",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 13,
+          "started_at": "2026-12-10T04:04:41Z",
+          "completed_at": "2026-12-10T04:04:44Z"
+        },
+        {
+          "name": "Post Run actions/checkout@v4",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 14,
+          "started_at": "2026-12-10T04:04:44Z",
+          "completed_at": "2026-12-10T04:04:44Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 15,
+          "started_at": "2026-12-10T04:04:44Z",
+          "completed_at": "2026-12-10T04:04:44Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/Aluminium0926/doc-tree/check-runs/148888743893",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1000000161,
+      "runner_name": "GitHub Actions 1000000161",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 148888744351,
+      "run_id": 48469173324,
+      "workflow_name": "release",
+      "head_branch": "v200",
+      "run_url": "https://api.github.com/repos/Aluminium0926/doc-tree/actions/runs/48469173324",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOVqyVNM8AAAAiqnXxnw",
+      "head_sha": "e3c9e0e22c4f02e8ec132723a01fd035605b881b",
+      "url": "https://api.github.com/repos/Aluminium0926/doc-tree/actions/jobs/148888744351",
+      "html_url": "https://github.com/Aluminium0926/doc-tree/actions/runs/48469173324/job/148888744351",
+      "status": "completed",
+      "conclusion": "failure",
+      "created_at": "2026-12-10T04:04:28Z",
+      "started_at": "2026-12-10T04:04:31Z",
+      "completed_at": "2026-12-10T04:05:36Z",
+      "name": "macos",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-10T04:04:32Z",
+          "completed_at": "2026-12-10T04:04:34Z"
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-10T04:04:34Z",
+          "completed_at": "2026-12-10T04:04:37Z"
+        },
+        {
+          "name": "Run actions/setup-node@v4",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-10T04:04:37Z",
+          "completed_at": "2026-12-10T04:04:39Z"
+        },
+        {
+          "name": "Run npm ci --legacy-peer-deps",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-10T04:04:39Z",
+          "completed_at": "2026-12-10T04:04:49Z"
+        },
+        {
+          "name": "打包 macOS（arm64 + x64，未签名）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-10T04:04:49Z",
+          "completed_at": "2026-12-10T04:04:58Z"
+        },
+        {
+          "name": "瘦身（只留常用 locale、删 pdfjs 运行时不用的目录）",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-10T04:04:58Z",
+          "completed_at": "2026-12-10T04:04:58Z"
+        },
+        {
+          "name": "压缩",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-10T04:04:58Z",
+          "completed_at": "2026-12-10T04:05:32Z"
+        },
+        {
+          "name": "生成 DMG（未签名）",
+          "status": "completed",
+          "conclusion": "failure",
+          "number": 8,
+          "started_at": "2026-12-10T04:05:32Z",
+          "completed_at": "2026-12-10T04:05:32Z"
+        },
+        {
+          "name": "Run actions/upload-artifact@v4",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 9,
+          "started_at": "2026-12-10T04:05:32Z",
+          "completed_at": "2026-12-10T04:05:32Z"
+        },
+        {
+          "name": "Post Run actions/setup-node@v4",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 17,
+          "started_at": "2026-12-10T04:05:32Z",
+          "completed_at": "2026-12-10T04:05:32Z"
+        },
+        {
+          "name": "Post Run actions/checkout@v4",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 18,
+          "started_at": "2026-12-10T04:05:32Z",
+          "completed_at": "2026-12-10T04:05:33Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 19,
+          "started_at": "2026-12-10T04:05:33Z",
+          "completed_at": "2026-12-10T04:05:34Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/Aluminium0926/doc-tree/check-runs/148888744351",
+      "labels": [
+        "macos-latest"
+      ],
+      "runner_id": 1000000162,
+      "runner_name": "GitHub Actions 1000000162",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 148888744384,
+      "run_id": 48469173324,
+      "workflow_name": "release",
+      "head_branch": "v200",
+      "run_url": "https://api.github.com/repos/Aluminium0926/doc-tree/actions/runs/48469173324",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOVqyVNM8AAAAiqnXxwA",
+      "head_sha": "e3c9e0e22c4f02e8ec132723a01fd035605b881b",
+      "url": "https://api.github.com/repos/Aluminium0926/doc-tree/actions/jobs/148888744384",
+      "html_url": "https://github.com/Aluminium0926/doc-tree/actions/runs/48469173324/job/148888744384",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-10T04:04:28Z",
+      "started_at": "2026-12-10T04:04:30Z",
+      "completed_at": "2026-12-10T04:07:33Z",
+      "name": "windows",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-12-10T04:04:31Z",
+          "completed_at": "2026-12-10T04:04:32Z"
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-12-10T04:04:32Z",
+          "completed_at": "2026-12-10T04:04:39Z"
+        },
+        {
+          "name": "Run actions/setup-node@v4",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-12-10T04:04:39Z",
+          "completed_at": "2026-12-10T04:04:45Z"
+        },
+        {
+          "name": "Run npm ci --legacy-peer-deps",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-12-10T04:04:45Z",
+          "completed_at": "2026-12-10T04:05:02Z"
+        },
+        {
+          "name": "API + UI 测试",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-12-10T04:05:02Z",
+          "completed_at": "2026-12-10T04:06:49Z"
+        },
+        {
+          "name": "打包 Windows 便携版",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-12-10T04:06:49Z",
+          "completed_at": "2026-12-10T04:07:06Z"
+        },
+        {
+          "name": "压缩",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-12-10T04:07:06Z",
+          "completed_at": "2026-12-10T04:07:20Z"
+        },
+        {
+          "name": "Run actions/upload-artifact@v4",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 8,
+          "started_at": "2026-12-10T04:07:20Z",
+          "completed_at": "2026-12-10T04:07:27Z"
+        },
+        {
+          "name": "Post Run actions/setup-node@v4",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 15,
+          "started_at": "2026-12-10T04:07:27Z",
+          "completed_at": "2026-12-10T04:07:30Z"
+        },
+        {
+          "name": "Post Run actions/checkout@v4",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 16,
+          "started_at": "2026-12-10T04:07:30Z",
+          "completed_at": "2026-12-10T04:07:32Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 17,
+          "started_at": "2026-12-10T04:07:32Z",
+          "completed_at": "2026-12-10T04:07:32Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/Aluminium0926/doc-tree/check-runs/148888744384",
+      "labels": [
+        "windows-latest"
+      ],
+      "runner_id": 1000000163,
+      "runner_name": "GitHub Actions 1000000163",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 148890082734,
+      "run_id": 48469173324,
+      "workflow_name": "release",
+      "head_branch": "v200",
+      "run_url": "https://api.github.com/repos/Aluminium0926/doc-tree/actions/runs/48469173324",
+      "run_attempt": 1,
+      "node_id": "CR_kwDOVqyVNM8AAAAiqopdrg",
+      "head_sha": "e3c9e0e22c4f02e8ec132723a01fd035605b881b",
+      "url": "https://api.github.com/repos/Aluminium0926/doc-tree/actions/jobs/148890082734",
+      "html_url": "https://github.com/Aluminium0926/doc-tree/actions/runs/48469173324/job/148890082734",
+      "status": "completed",
+      "conclusion": "skipped",
+      "created_at": "2026-12-10T04:07:34Z",
+      "started_at": "2026-12-10T04:07:34Z",
+      "completed_at": "2026-12-10T04:07:33Z",
+      "name": "publish",
+      "steps": [
+
+      ],
+      "check_run_url": "https://api.github.com/repos/Aluminium0926/doc-tree/check-runs/148890082734",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": null,
+      "runner_name": null,
+      "runner_group_id": null,
+      "runner_group_name": null
+    }
+  ]
+}

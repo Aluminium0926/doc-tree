@@ -1,1 +1,1 @@
-perf(v1.4.5): 包体瘦身（依赖裁剪 + locale 精简 + pdfjs 目录清理），Windows 526→401MB
+fix: make-dmg.sh 被写成 CRLF 导致 macOS 上 set -o pipefail 失效；加 .gitattributes 固定 shell 脚本 LF
