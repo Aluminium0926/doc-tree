@@ -25,6 +25,23 @@ New-Item -ItemType Directory -Force $app | Out-Null
 Copy-Item (Join-Path $stage '*') $app -Recurse -Force
 Remove-Item (Join-Path $out 'resources\default_app.asar') -Force -ErrorAction SilentlyContinue
 
+Write-Host '[3/3] 瘦身：只留常用 locale，删掉 pdfjs 运行时不用的目录'
+$keepLocales = @('zh-CN.pak', 'zh-TW.pak', 'en-US.pak', 'en-GB.pak')
+Get-ChildItem (Join-Path $out 'locales') -File -ErrorAction SilentlyContinue |
+  Where-Object { $keepLocales -notcontains $_.Name } |
+  Remove-Item -Force -ErrorAction SilentlyContinue
+$pdfjsDirs = @(
+  (Join-Path $app 'node_modules\pdfjs-dist'),
+  (Join-Path $app 'node_modules\pdf-to-img\node_modules\pdfjs-dist')
+)
+foreach ($pd in $pdfjsDirs) {
+  if (-not (Test-Path $pd)) { continue }
+  foreach ($sub in @('web', 'types', 'image_decoders')) {
+    $d = Join-Path $pd $sub
+    if (Test-Path $d) { Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue }
+  }
+}
+
 Write-Host '[3/3] 完成'
 $size = [math]::Round(((Get-ChildItem $out -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), 1)
 Write-Host ("[done] " + (Join-Path $out 'DocTree.exe') + "  ($size MB)")
