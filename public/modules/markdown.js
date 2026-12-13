@@ -212,6 +212,18 @@ export function renderMarkdown(src) {
   s = stashBareChem(s, (tex) => stash(tex, false))
   s = s.replace(/\u0001F(\d+)\u0001F/g, (_, i) => fences[+i])
 
+  // marked 的 GFM 把单个 ~ 也当删除线："pH 8~9 … 最佳 pH 7~10" 会把中间整段划掉。
+  // 把孤立的 ~ 转义成字面量；真正的 ~~删除线~~ 保留。行内代码里不动。
+  s = s
+    .split('\n')
+    .map((line) =>
+      line
+        .split(/(`[^`]*`)/)
+        .map((seg) => (seg.startsWith('`') ? seg : seg.replace(/(?<![\\~])~(?!~)/g, '\\~')))
+        .join('')
+    )
+    .join('\n')
+
   let html = marked.parse(s)
   html = html.replace(/%%M(\d+)%%/g, (_, i) => {
     const it = store[+i]

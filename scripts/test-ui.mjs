@@ -639,6 +639,21 @@ console.log('\n=== 4.4b 行内标题会被规范化 ===')
   ok('行内代码里的 ## 不动', md.teal.includes('a## b'), md.teal.slice(0, 120))
 }
 
+console.log('\n=== 4.4c 单个 ~ 不再是删除线 ===')
+{
+  const md = await page.evaluate(async () => {
+    const m = await import('/modules/markdown.js')
+    return {
+      range: m.renderMarkdown('pH 8~9 的作用，最佳 pH 7~10，若 pH>10 不行'),
+      del: m.renderMarkdown('这是 ~~删除线~~ 测试'),
+      code: m.renderMarkdown('代码 `a ~ b` 里的 ~ 不动')
+    }
+  })
+  ok('pH 8~9 不被当删除线', md.range.includes('8~9') && md.range.includes('7~10') && !md.range.includes('<del>'), md.range.slice(0, 160))
+  ok('真正的 ~~删除线~~ 仍然生效', md.del.includes('<del>删除线</del>'), md.del.slice(0, 120))
+  ok('行内代码里的 ~ 不动', md.code.includes('a ~ b'), md.code.slice(0, 120))
+}
+
 console.log('\n=== 4.5 化学：真 RDKit 渲染 / 不再裁剪 / 部分失败不算超时 ===')
 {
   const reaction =
@@ -1146,6 +1161,36 @@ console.log('\n=== 4.5b 反应写进 smiles 块 ===')
   ok('原代码块已被替换', rxn?.preLeft === false, JSON.stringify(rxn))
   ok('试剂 H2/Ni 出现在图上', /H2|Ni/.test(rxn?.text || ''), (rxn?.text || '').slice(0, 60))
   ok('箭头上的 H2 渲染成下标', /H<sub>2<\/sub>/.test(rxn?.agentsHtml || ''), rxn?.agentsHtml)
+}
+
+console.log('\n=== 4.5c 无语言标记的化学块也能识别 ===')
+{
+  const r = await page.evaluate(async () => {
+    const mod = await import('/chem.js?v=smoke')
+    const host = document.createElement('div')
+    host.id = 'chem-sniff'
+    host.innerHTML =
+      '<pre><code>label: 偶合反应\nreaction: Oc1ccccc1.C1=CC=CC=C1[N+]#N>>Oc1ccc(/N=N/c2ccccc2)cc1\nconditions: pH 8~9, 0 °C</code></pre>' +
+      '<pre><code class="language-python">label: 不是化学\nreaction: print(1) >> 2</code></pre>'
+    document.body.appendChild(host)
+    mod.enhanceChemBlocks(host)
+    const start = Date.now()
+    let fig = null
+    while (Date.now() - start < 12000) {
+      await new Promise((res) => setTimeout(res, 300))
+      fig = host.querySelector('.chem-figure')
+      if (fig && fig.dataset.state && fig.dataset.state !== 'rendering') break
+    }
+    return {
+      fig: Boolean(fig),
+      kind: fig?.dataset.kind || '',
+      state: fig?.dataset.state || '',
+      parts: fig?.querySelectorAll('.chem-part svg').length || 0,
+      pythonKept: Boolean(host.querySelector('code.language-python'))
+    }
+  })
+  ok('无语言的反应块被识别成化学图', r.fig && r.kind === 'reaction' && r.state !== 'error' && r.parts >= 2, JSON.stringify(r))
+  ok('python 块不会被误判', r.pythonKept === true, JSON.stringify(r))
 }
 
 console.log('\n=== 4.6 单分子朝向 / 空间利用率 ===')

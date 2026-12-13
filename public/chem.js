@@ -847,15 +847,35 @@ async function draw(fig, kind, info) {
   }
 }
 
+// 模型经常把化学块写成不带语言标记的围栏（``` 直接写 label:/reaction:），
+// 甚至标成 text；这里按内容嗅探，避免整块退化成普通代码卡片。
+function sniffChemKind(raw) {
+  const s = String(raw || '').trim()
+  if (!s || s.length > 2000) return ''
+  if (!/^(label|reaction|smiles|fischer|conditions|reagents|top|bottom|rows|wedges|style)\s*:/im.test(s)) return ''
+  if (/^reaction\s*:/im.test(s) && s.includes('>>')) return 'reaction'
+  if (/^fischer\s*:/im.test(s)) return 'fischer'
+  if (/^smiles\s*:/im.test(s)) return 'smiles'
+  if (/^rows\s*:/im.test(s)) return 'fischer'
+  // 单行 SMILES（不带任何字段）
+  const one = s.split(/\n/).filter((l) => l.trim() && !/^(label|conditions|reagents|style)\s*:/i.test(l))
+  if (one.length === 1 && /^[A-Za-z0-9@+\-\[\]()=#$:\/\\%]+$/.test(one[0]) && /[A-Za-z]/.test(one[0])) return 'smiles'
+  return ''
+}
+
 export function enhanceChemBlocks(root) {
   if (!root || root.classList?.contains('streaming')) return
   const pres = [...root.querySelectorAll('pre')].filter((p) => p.querySelector('code'))
   for (const pre of pres) {
     const code = pre.querySelector('code')
-    const lang = (code.className.match(/(?:language|lang)-([\w+#.-]+)/) || [])[1] || ''
-    if (lang !== 'smiles' && lang !== 'reaction' && lang !== 'fischer') continue
+    let lang = (code.className.match(/(?:language|lang)-([\w+#.-]+)/) || [])[1] || ''
     const raw = code.textContent || ''
     if (!raw.trim()) continue
+    if (lang !== 'smiles' && lang !== 'reaction' && lang !== 'fischer') {
+      if (!['', 'text', 'plaintext', 'txt'].includes(lang)) continue
+      lang = sniffChemKind(raw)
+      if (!lang) continue
+    }
     // 只有 label:/conditions:、没有 SMILES 的空块：保留原代码块，
     // 不要交给 RDKit（否则会渲染出一个空分子，报“结构图为空”——v147 用户报过）
     const probe = parseBlock(lang, raw)
