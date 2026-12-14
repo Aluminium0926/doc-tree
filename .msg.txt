@@ -1,0 +1,1 @@
+docs: 新增 HANDOVER.md 交接文档（架构/数据/构建发布/已知坑/待办），README 加入口

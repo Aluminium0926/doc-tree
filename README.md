@@ -6,6 +6,7 @@
 - 后端：Node 原生 http；`server.mjs` 只做路由，业务在 `lib/`
 - 桌面壳：Electron（`desktop/main.cjs`）
 - 模型：任意 OpenAI 兼容端点；默认 `deepseek-flash`（V4.1-Flash，原生多模态，截图提问直接可用）
+- 交接/维护：见 [HANDOVER.md](HANDOVER.md)（架构、数据格式、构建发布、已知坑、待办）
 - 主题：固定浅色
 - 数据：全部存在本机 `data/`
 - 版本：**UI v195 / APP 1.4.0**（发布记录见 [docs/RELEASE-v1.4.0.md](docs/RELEASE-v1.4.0.md)；各版本变更在 `docs/`）
