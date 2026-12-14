@@ -49,6 +49,13 @@ release\DocTree-win32-x64\DocTree.exe
 - 内置本地服务随机端口，只监听 127.0.0.1；关闭窗口即退出
 - 端口/数据目录都是独立的，可以和网页版同时开
 
+### Windows 安全提示
+
+DocTree 的 Windows 包**未签名**，首次运行可能被 SmartScreen / Windows 11「智能应用控制」 /
+安全软件的「智能防护」拦截。这是未签名应用的正常现象，处理方式见
+[docs/security-smartscreen.md](docs/security-smartscreen.md)（含「更多信息 → 仍要运行」「解除锁定」、
+校验 `SHA256SUMS.txt` 等）。1.4.7 起 exe 已写入正确的版本信息与应用图标。
+
 ### macOS
 
 `v194` 发布里带 macOS 包（CI 在 macOS runner 上构建，**未签名**）：

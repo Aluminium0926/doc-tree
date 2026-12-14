@@ -1,4 +1,4 @@
-# 打 Windows 便携版：stage 应用文件 → 只装生产依赖 → electron-packager
+﻿# 打 Windows 便携版：stage 应用文件 → 只装生产依赖 → electron-packager
 # 用法：powershell -ExecutionPolicy Bypass -File scripts/dist.ps1
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -28,5 +28,8 @@ if ($LASTEXITCODE -ne 0) { throw 'electron-packager 失败' }
 
 $exe = Join-Path $root 'release\DocTree-win32-x64\DocTree.exe'
 if (-not (Test-Path $exe)) { throw "没有产物：$exe" }
+Write-Host '[4/4] 写入版本资源与图标'
+& node (Join-Path $here 'patch-exe.mjs') $exe
+if ($LASTEXITCODE -ne 0) { throw 'patch-exe 失败' }
 $size = [math]::Round(((Get-ChildItem (Join-Path $root 'release\DocTree-win32-x64') -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), 1)
 Write-Host "[done] $exe  ($size MB)"

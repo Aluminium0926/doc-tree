@@ -26,6 +26,9 @@ jobs:
       - name: 打包 Windows 便携版
         shell: pwsh
         run: ./scripts/dist.ps1
+      - name: 写入版本资源与图标
+        shell: pwsh
+        run: node scripts/patch-exe.mjs release/DocTree-win32-x64/DocTree.exe
       - name: 压缩
         shell: pwsh
         run: Compress-Archive -Path release/DocTree-win32-x64 -DestinationPath release/DocTree-win32-x64.zip

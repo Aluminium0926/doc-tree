@@ -25,7 +25,11 @@ New-Item -ItemType Directory -Force $app | Out-Null
 Copy-Item (Join-Path $stage '*') $app -Recurse -Force
 Remove-Item (Join-Path $out 'resources\default_app.asar') -Force -ErrorAction SilentlyContinue
 
-Write-Host '[3/3] 瘦身：只留常用 locale，删掉 pdfjs 运行时不用的目录'
+Write-Host '[2/4] 写入版本资源与图标（rcedit 在本机会失败，用 resedit）'
+& node (Join-Path $here 'patch-exe.mjs') (Join-Path $out 'DocTree.exe') (Join-Path $root 'desktop\icon.ico')
+if ($LASTEXITCODE -ne 0) { throw 'patch-exe 失败' }
+
+Write-Host '[3/4] 瘦身：只留常用 locale，删掉 pdfjs 运行时不用的目录'
 $keepLocales = @('zh-CN.pak', 'zh-TW.pak', 'en-US.pak', 'en-GB.pak')
 Get-ChildItem (Join-Path $out 'locales') -File -ErrorAction SilentlyContinue |
   Where-Object { $keepLocales -notcontains $_.Name } |
@@ -42,6 +46,6 @@ foreach ($pd in $pdfjsDirs) {
   }
 }
 
-Write-Host '[3/3] 完成'
+Write-Host '[4/4] 完成'
 $size = [math]::Round(((Get-ChildItem $out -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), 1)
 Write-Host ("[done] " + (Join-Path $out 'DocTree.exe') + "  ($size MB)")
