@@ -11,6 +11,11 @@ on:
   push:
     tags: ['mac-*']
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'GitHub Release tag to upload macOS assets to'
+        required: true
+        default: 'v206'
 
 permissions:
   contents: write
@@ -83,5 +88,5 @@ jobs:
       - name: 上传到 Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: v171
+          RELEASE_TAG: ${{ github.event.inputs.release_tag || 'v206' }}
         run: gh release upload "$RELEASE_TAG" "release-mac/DocTree-darwin-${{ matrix.arch }}.zip" --clobber
