@@ -1,7 +1,7 @@
 # DocTree（文档树）项目交接文档
 
-> 交接日期：2026-12-14 · 交接版本：**v1.4.7（UI v202）** · 许可/用途：个人/自用工具，公开仓库
-> GitHub：<https://github.com/Aluminium0926/doc-tree>（默认分支 `main` 是旧历史；开发线在 `master`，发布 tag `v171`…`v202`）
+> 交接日期：2026-12-15 · 交接版本：**v1.4.10（UI v205）** · 许可/用途：个人/自用工具，公开仓库
+> GitHub：<https://github.com/Aluminium0926/doc-tree>（默认分支 `main` 是旧历史；开发线在 `master`，发布 tag `v171`…`v205`）
 
 本文写给**接手这个项目的人**：它是什么、现在什么状态、代码怎么读、怎么构建发布、已知坑和待办。读完这份文档 + 仓库根 `README.md`，基本可以独立维护。
 
@@ -22,13 +22,13 @@
 
 ### 2.1 直接用安装包（推荐给使用者）
 
-| 平台 | 文件（GitHub Release 最新：v1.4.7 / tag `v202`） |
+| 平台 | 文件（GitHub Release 最新：v1.4.10 / tag `v205`） |
 |---|---|
-| Windows | `DocTree-v1.4.7-win32-x64.zip`（170.6 MB，解压运行 `DocTree.exe`） |
+| Windows | `DocTree-v1.4.10-win32-x64.zip`（170.6 MB，解压运行 `DocTree.exe`） |
 | macOS arm64 | `DocTree-darwin-arm64.zip` / `.dmg`（CI 构建，未签名） |
 | macOS x64 | `DocTree-darwin-x64.zip` / `.dmg`（CI 构建，未签名） |
-| Android | `DocTree-v1.4.7-android.apk`（versionCode 10407） |
-| Web / PWA | `DocTree-v1.4.7-web.zip`（静态站点，可放任意静态服务器 / GitHub Pages） |
+| Android | `DocTree-v1.4.10-android.apk`（versionCode 10410） |
+| Web / PWA | `DocTree-v1.4.10-web.zip`（静态站点，可放任意静态服务器 / GitHub Pages） |
 
 所有资产都有 `SHA256SUMS.txt`。**Windows/macOS 包未签名**，SmartScreen / 智能应用控制 / 安全软件可能会拦，处理方式见 [`docs/security-smartscreen.md`](docs/security-smartscreen.md)。
 
@@ -41,7 +41,7 @@ cd 02-DocTree文档树/doc-tree
 npm ci --legacy-peer-deps        # 必须加 --legacy-peer-deps（pdfjs 版本 peer 冲突）
 npm start                        # 浏览器打开 http://127.0.0.1:4317
 npm run app                      # Electron 桌面壳
-npm test                         # API 138 条 + UI 177 条（UI 用 puppeteer-core 驱动系统 Chrome，headless）
+npm test                         # 并发 4 条 + API 148 条 + UI 179 条（UI 用 puppeteer-core 驱动系统 Chrome，headless）
 ```
 
 ### 2.3 第一次使用要做的
@@ -57,13 +57,13 @@ npm test                         # API 138 条 + UI 177 条（UI 用 puppeteer-c
 
 | 项 | 值 |
 |---|---|
-| 版本 | `package.json` = 1.4.7；`UI_VERSION` = v202；最新 tag `v202`；最新 Release <https://github.com/Aluminium0926/doc-tree/releases/tag/v202> |
+| 版本 | `package.json` = 1.4.10；`UI_VERSION` = v205；最新 tag `v205`；最新 Release <https://github.com/Aluminium0926/doc-tree/releases/tag/v205> |
 | 工作分支 | `master`（本地 + origin）。**远端默认分支仍是 `main`**，`main` 是无关的旧历史（1.0.0–1.0.12），两者没有共同祖先（见 §12.7） |
-| 测试 | API **138/138**、UI **177/177**（`npm test`）；CI `test.yml` 全绿 |
-| 安装包（v1.4.7） | Windows 解压 401.4 MB / zip 170.6 MB；Android 7.5 MB；Web 7.5 MB；macOS zip 约 145–149 MB / dmg 约 169–174 MB（MiB） |
-| 本机数据（示例实例） | `%APPDATA%\文档树`：docs 45 篇、trees 27 棵、files 45 个（你的实例数据，不要随代码提交） |
+| 测试 | 并发 **4/4**（`scripts/test-tree-write.mjs`）、API **148/148**、UI **179/179**（`npm test`）；CI `test.yml` 全绿 |
+| 安装包（v1.4.10） | Windows 解压 401.4 MB / zip 170.6 MB；Android 7.5 MB；Web 7.5 MB；macOS zip 约 145–149 MB / dmg 约 169–174 MB（MiB） |
+| 本机数据（示例实例） | `%APPDATA%\文档树`：docs 63 篇、trees 36 棵、files 63 个、组 9 个（你的实例数据，不要随代码提交） |
 | 包体优化 | v1.4.5 起做了依赖裁剪（见 §12）；仍可优化点见 §15 |
-| 安装版 | 本机 `%LOCALAPPDATA%\Programs\DocTree` 已更新到 1.4.7 文件（**重启应用生效**；安装目录里的 exe 本身仍是旧版本资源，只有重新解压新 zip 会替换 exe） |
+| 安装版 | 本机 `%LOCALAPPDATA%\Programs\DocTree` 已更新到 1.4.10 文件（**重启应用生效**；安装目录里的 exe 本身仍是旧版本资源，只有重新解压新 zip 会替换 exe） |
 
 ---
 
@@ -115,7 +115,7 @@ npm test                         # API 138 条 + UI 177 条（UI 用 puppeteer-c
 - 联网搜索来源会写进节点 `sources` 并 SSE 通知前端（`addSources`）。
 
 ### 4.5 其他
-- 导出：`GET /api/export/:id`（Markdown）；
+- 导出：`GET /api/export/:id`（Markdown）。v1.4.10 起每个节点导出：**完整引用 + 定位（第 N 页/全文/追问/选区/图片）+ 完整问题 + 知识点短标题 + 完整思考过程（blockquote）+ 完整答案**；层级缩进保留；`treeToMarkdown` 在 `lib/context.mjs`，Web/桌面/移动端共用（移动端打包时复制）。
 - 文档隐藏/恢复/彻底删除；用户附加指令（`/api/instruction`）；高亮（`/api/highlights`）；
 - 主题：**固定浅色**（v1.3.0 起移除深色模式、`theme.js` 忽略历史 `mode`），主色/渐变/透明度可调；
 - 移动端：`mobile/build.mjs` 打 `mobile/www`（PWA + Android WebView 壳）；`mobile/build-apk.ps1` 用本机 Android SDK（`C:\dt-sdk`）打包；调试签名 keystore `mobile/debug.keystore`；
@@ -157,7 +157,7 @@ npm test                         # API 138 条 + UI 177 条（UI 用 puppeteer-c
 5. 回答结束：写回 tree（`updateTree` 串行）、截思考过程（上限 10 万字，超出注明截断）。
 
 ### 5.2 关键机制
-- **并发写保护**：`store.updateTree(id, mutate)` 内部有 `treeWriteQueue`（按树 id 串行）——修过「短标题并发覆盖答案/上下文丢 `shortV`」的 bug；
+- **并发写保护**：`store.updateTree(id, mutate)` 内部有 `treeWriteQueue`（v1.4.8 起按键为**解析后的树物理路径**，同组不同文档共享队列；`runAsk` 结束只合并回答字段、`deleteNode` 也走队列）——修过「短标题并发覆盖答案」「已删节点被流式回答复活」「组内互相覆盖」；回归测试 `scripts/test-tree-write.mjs`；
 - **原子写**：`saveDoc/saveTree/store` 用 `.tmp` + rename（测试断言无残留 `.tmp`）；
 - **短标题竞态**：`/api/node/shorten` 两阶段（先读缓存，再生成，再写入时复核），客户端 `backfillShorts` 只补 `shortV !== 2`；
 - **页图限流**：一次回答最多 3 张页图（`MAX_PAGE_IMAGES`），`pageImage` 配置 `auto/always/never`；
@@ -196,7 +196,7 @@ npm test                         # API 138 条 + UI 177 条（UI 用 puppeteer-c
 | `mobile/` | `build.mjs` 打包 `www`；`src/bootstrap.js` 等移动入口；`android/`（WebView 壳 + 清单）；`build-apk.ps1`；`manifest.webmanifest`、`sw.js` |
 | `scripts/` | 测试、打包、版本、图标、exe 补丁、清理历史（`_archive` 可忽略） |
 | `docs/` | 91 份版本说明/设计文档（v15x–v20x + `RELEASE-v1.4.x.md` + `security-smartscreen.md` + 图） |
-| `snapshots/` | 每个发布版本的源码快照（保留最近 v195–v202 + 若干早期的） |
+| `snapshots/` | 每个发布版本的源码快照（保留最近 v195–v205 + 若干早期的） |
 | `data/` | 开发版默认数据（gitignored，含开发用旧 Key，**不要随包分发**） |
 | `release/` | 构建产物（当前版本 zip/apk + `DocTree-win32-x64/` + `SHA256SUMS.txt`） |
 | `.github/workflows/` | `test.yml`（push/PR 跑 API+UI）、`release.yml`（tag `v*`：Windows/macOS/Web 构建 + 挂 Release）、`build-macos.yml`（`mac-*` tag / 手动） |
@@ -276,14 +276,14 @@ npm test                         # API 138 条 + UI 177 条（UI 用 puppeteer-c
 ### 9.1 版本号规则（v1.1.0 起）
 - **功能新增 → minor**（1.2.0、1.3.0、1.4.0…）
 - **修 bug / 样式 / 打包 → patch**（1.4.1、1.4.6…）
-- **UI tag**：每个发布递增 `vNNN`（当前 v202），只代表批次；
+- **UI tag**：每个发布递增 `vNNN`（当前 v205），只代表批次；
 - 版本单一入口：`node scripts/bump-version.mjs 1.4.8 v203`（同时改 package.json、state.js、app.js cache-bust、AndroidManifest versionCode=10408/Name）。
 
 ### 9.2 每次发版 checklist
 ```bash
 cd 02-DocTree文档树/doc-tree
 node scripts/bump-version.mjs 1.4.8 v203      # 1) 版本
-npm test                                       # 2) API 138 + UI 177
+npm test                                       # 2) 并发 4 + API 148 + UI 179
 npm run mobile                                 # 3) 移动端 www
 # 4) Windows 包
 rm -rf build/stage && mkdir -p build/stage
@@ -328,7 +328,7 @@ docs/RELEASE-v1.4.8.md；git add -A && commit && git tag -f v203 && push master 
 
 ## 10. 测试
 
-- `npm test` = `scripts/test-api.mjs`（138 条，假模型 mock + 临时数据目录，覆盖：导入/文本抽取/PDF 扫描页/工具/图片/空正文重试/续写/长思考/分组/合并/短标题/历史/删除/原子写…）+ `scripts/test-ui.mjs`（177 条，起 mock 服务 + 真实浏览器：布局、主题浅色、Markdown/化学/绘图/页面读图、拖拽/缩放、侧栏动画、树视图、shorten、jump…）；
+- `npm test` = `node --test scripts/test-tree-write.mjs`（4 条：提问/续写期间短标题不丢、删节点不复活、组共享写队列）+ `scripts/test-api.mjs`（148 条，假模型 mock + 临时数据目录，覆盖：导入/文本抽取/PDF 扫描页/工具/图片/空正文重试/续写/长思考/分组/合并/短标题/历史/导出完整性/删除/原子写…）+ `scripts/test-ui.mjs`（179 条，起 mock 服务 + 真实浏览器：布局、主题浅色、Markdown/化学/绘图/页面读图、拖拽/缩放、侧栏动画、树视图、shorten、jump…）；
 - 已知测试约束：UI 测试需要本机 Chrome 路径（`scripts/test-ui.mjs` 顶部）；`prefers-reduced-motion` 会跳过动画断言；测试临时目录用 `os.tmpdir()`；
 - 手工验证小技巧：用 `DOCTREE_DATA=<temp>` + `PORT=4410` 起独立实例，`/api/import` 导入真实 PDF 后用 `/api/ask`（配 mock）或直接 `renderPageImage` 验证。
 
@@ -351,7 +351,7 @@ docs/RELEASE-v1.4.8.md；git add -A && commit && git tag -f v203 && push master 
 1. **无代码签名**：Windows SmartScreen/智能应用控制会拦（v1.4.7 已修 exe 版本资源+图标，但签名仍缺；见 §14 与 `docs/security-smartscreen.md`）；macOS 包也未签名/未公证（右键打开或 `xattr -dr com.apple.quarantine`）；APK 用 debug keystore（`mobile/debug.keystore`），正式分发需换发布签名；
 2. **`main` vs `master`**：远端默认分支 `main` 是无共同祖先的旧历史（1.0.0–1.0.12）；真正代码在 `master`；GitHub 首页默认显示 `main`。要统一需把默认分支切到 master 或强制覆盖 main（需确认）；README 的安装/发布链接指向 tag；
 3. **密钥**：`config.json` 明文存 Key；repo `data/config.json` 与旧安装包 data 里有旧 Key（见 §7.2），建议轮换；
-4. **Electron exe 元数据**：本地打包已用 `patch-exe.mjs` 写入「文档树 DocTree/1.4.7.0」+ 图标；CI 的 Windows 包也会 patch（dist.ps1 已含步骤），但 CI macOS 应用名仍由 electron-packager 设定；已安装的旧副本 exe 需重新解压新版替换；
+4. **Electron exe 元数据**：本地打包已用 `patch-exe.mjs` 写入「文档树 DocTree/1.4.10.0」+ 图标；CI 的 Windows 包也会 patch（dist.ps1 已含步骤），但 CI macOS 应用名仍由 electron-packager 设定；已安装的旧副本 exe 需重新解压新版替换；
 5. **`public/app.js` 仍约 2500 行**：REFACTOR 未完成（已拆 `modules/{state,ui,search,tree}`）；
 6. **MCP 不支持**：无 MCP server/client（模型工具写死 6 个）；如果要接外部数据源/给别的 agent 用，需要新做；
 7. 页面读图/视觉依赖 `pageImage` 配置；`never` 时纯图页模型仍读不到（会明确提示）；
@@ -446,6 +446,9 @@ docs/RELEASE-v1.4.8.md；git add -A && commit && git tag -f v203 && push master 
 | v200 (1.4.5) | 包体瘦身（依赖裁剪 + locale + pdfjs 目录） |
 | v201 (1.4.6) | 无语言化学块嗅探 + 单个 `~` 不再删除线 |
 | v202 (1.4.7) | exe 版本资源/图标（resedit）+ 安全拦截说明 |
+| v203 (1.4.8) | 追问树并发写修复（回答字段合并 / 组共享队列 / 删节点入队）+ 并发回归测试 |
+| v204 (1.4.9) | `text`/空语言块里的裸 SMILES 也能识别（RDKit 校验后才替换） |
+| v205 (1.4.10) | 追问树导出补全：思考过程 / 知识点短标题 / 所有节点页码 / 完整引用 |
 
 ---
 
@@ -453,7 +456,7 @@ docs/RELEASE-v1.4.8.md；git add -A && commit && git tag -f v203 && push master 
 
 **必读文件**
 - `README.md`（项目介绍、demo 图、已知限制）
-- `docs/RELEASE-v1.4.7.md`（最新发布）
+- `docs/RELEASE-v1.4.10.md`（最新发布）
 - `docs/security-smartscreen.md`（拦截说明）
 - `docs/v195-plot-plan.md` / `docs/v195-plot.md`（函数图设计）
 - `docs/v189-page-image-tool.md`、`docs/v188-arrow-subscript.md` 等（最近功能细节）
@@ -476,9 +479,9 @@ docs/RELEASE-v1.4.8.md；git add -A && commit && git tag -f v203 && push master 
 **可以立刻验证健康度的命令**
 ```bash
 cd 02-DocTree文档树/doc-tree
-npm test                                   # 期望：API 138/138、UI 177/177
-node -e "const p=require('./package.json');console.log(p.version)"   # 1.4.7
-powershell -NoProfile -Command '$ra=Join-Path $env:LOCALAPPDATA "Programs\DocTree\resources\app"; (Get-Content (Join-Path $ra "package.json") -Raw | ConvertFrom-Json).version'   # 安装版 1.4.7
+npm test                                   # 期望：并发 4/4、API 148/148、UI 179/179
+node -e "const p=require('./package.json');console.log(p.version)"   # 1.4.10
+powershell -NoProfile -Command '$ra=Join-Path $env:LOCALAPPDATA "Programs\DocTree\resources\app"; (Get-Content (Join-Path $ra "package.json") -Raw | ConvertFrom-Json).version'   # 安装版 1.4.10
 powershell -NoProfile -Command '(Get-Item "release\DocTree-win32-x64\DocTree.exe").VersionInfo | Select-Object ProductName,FileVersion'
 ```
 
