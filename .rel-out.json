@@ -1,12 +1,44 @@
 {
-  "message": "Validation Failed",
-  "errors": [
-    {
-      "resource": "Release",
-      "code": "already_exists",
-      "field": "tag_name"
-    }
+  "url": "https://api.github.com/repos/Aluminium0926/doc-tree/releases/482919713",
+  "assets_url": "https://api.github.com/repos/Aluminium0926/doc-tree/releases/482919713/assets",
+  "upload_url": "https://uploads.github.com/repos/Aluminium0926/doc-tree/releases/482919713/assets{?name,label}",
+  "html_url": "https://github.com/Aluminium0926/doc-tree/releases/tag/v205",
+  "id": 482919713,
+  "author": {
+    "login": "Aluminium0926",
+    "id": 339494848,
+    "node_id": "U_kgDOFDxHwA",
+    "avatar_url": "https://avatars.githubusercontent.com/u/339494848?v=4",
+    "gravatar_id": "",
+    "url": "https://api.github.com/users/Aluminium0926",
+    "html_url": "https://github.com/Aluminium0926",
+    "followers_url": "https://api.github.com/users/Aluminium0926/followers",
+    "following_url": "https://api.github.com/users/Aluminium0926/following{/other_user}",
+    "gists_url": "https://api.github.com/users/Aluminium0926/gists{/gist_id}",
+    "starred_url": "https://api.github.com/users/Aluminium0926/starred{/owner}{/repo}",
+    "subscriptions_url": "https://api.github.com/users/Aluminium0926/subscriptions",
+    "organizations_url": "https://api.github.com/users/Aluminium0926/orgs",
+    "repos_url": "https://api.github.com/users/Aluminium0926/repos",
+    "events_url": "https://api.github.com/users/Aluminium0926/events{/privacy}",
+    "received_events_url": "https://api.github.com/users/Aluminium0926/received_events",
+    "type": "User",
+    "user_view_type": "public",
+    "site_admin": false
+  },
+  "node_id": "RE_kwDOVqyVNM4cyMUh",
+  "tag_name": "v205",
+  "target_commitish": "main",
+  "name": "DocTree v1.4.10 (UI v205)",
+  "draft": false,
+  "immutable": false,
+  "prerelease": false,
+  "created_at": "2026-12-15T08:56:09Z",
+  "updated_at": "2026-12-15T08:57:25Z",
+  "published_at": "2026-12-15T08:57:25Z",
+  "assets": [
+
   ],
-  "documentation_url": "https://docs.github.com/rest/releases/releases#create-a-release",
-  "status": "422"
+  "tarball_url": "https://api.github.com/repos/Aluminium0926/doc-tree/tarball/v205",
+  "zipball_url": "https://api.github.com/repos/Aluminium0926/doc-tree/zipball/v205",
+  "body": "# DocTree v1.4.10（UI v205）\n\n> 修复：追问树导出的 Markdown「不完整」——补上思考过程、知识点短标题、所有节点的页码/定位，\n> 引用原文不再截断。\n\n## 下载\n\n| 平台 | 文件 |\n|---|---|\n| Windows | `DocTree-v1.4.10-win32-x64.zip`（170.6 MB） |\n| Android | `DocTree-v1.4.10-android.apk`（10410） |\n| 浏览器 / PWA | `DocTree-v1.4.10-web.zip` |\n| macOS（arm64 / x64） | `DocTree-darwin-*.zip` / `.dmg`（CI 构建） |\n\n## 问题\n\n旧版 `treeToMarkdown` 只导了「引用（截 80 字）+ 问题 + 答案」：\n\n- **思考过程完全没导出**（实测一棵 51 节点的树有约 10 万字思考过程）；\n- **知识点短标题没导出**（树状图/面板里能看到，文件里没有）；\n- 没有引用的节点（整页/自由/追问）**连页码都不显示**；\n- 引用原文截断到 80 字、问题截断到 200 字。\n\n所以下载下来看着比 App 里少很多。\n\n## 修复\n\n新导出格式（每个节点）：\n\n```\n- 「引用原文（完整）」（第 26 页）\n  - **问**：原问题（完整）\n    - **知识点**：短标题\n    - **思考过程**（N 字）：\n\n      > …完整思考过程…\n\n    - **答**：\n\n      …完整回答…\n```\n\n- 思考过程、短标题、答案全部导出，不做字符截断；\n- 每个节点都带定位：`第 N 页` / `全文` / `追问` / `选区` / `图片`；\n- 层级缩进保持原样；Web 端与移动端共用同一个 `treeToMarkdown`（移动端打包时从 `lib/context.mjs` 复制）。\n- 代价：文件变大（示例树从 86 KB 字符 → 204 KB 字符），换完整性。\n\n## 测试\n\nAPI 新增 1 组 8 条（导出包含思考过程、短标题、答案、页码、完整引用、缩进层级）。\n`npm test` → 并发 4/4、API 148/148、UI 179/179。\n"
 }
