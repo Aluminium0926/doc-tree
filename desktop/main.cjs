@@ -155,6 +155,14 @@ function createWindow() {
     log('blocked navigation -> ' + url)
     if (/^https?:/i.test(url)) shell.openExternal(url)
   })
+  // 鼠标侧键在 Windows/Linux 会作为 browser-backward / browser-forward 的 app-command 到达。
+  // 渲染层的 DOM 事件拦截不一定能挡住 Electron 的窗口命令，这里再兜一层。
+  mainWindow.on('app-command', (e, command) => {
+    if (command === 'browser-backward' || command === 'browser-forward') {
+      e.preventDefault()
+      log('blocked mouse side button -> ' + command)
+    }
+  })
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/i.test(url)) shell.openExternal(url)
     return { action: 'deny' }

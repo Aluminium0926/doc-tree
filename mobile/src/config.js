@@ -1,4 +1,4 @@
-﻿// 移动端配置：localStorage
+// 移动端配置：localStorage
 const KEY = 'dt:config'
 const DEFAULTS = {
   baseUrl: 'https://api.deepseek.com/v1',
@@ -10,7 +10,8 @@ const DEFAULTS = {
   visionFormat: 'auto',
   visionApiKey: '',
   effort: 'high',
-  temperature: 0.3
+  temperature: 0.3,
+  pageImage: 'auto'
 }
 
 export function readConfig() {
@@ -37,6 +38,7 @@ export function publicConfig() {
     visionBaseUrl: c.visionBaseUrl || '',
     visionFormat: c.visionFormat || 'auto',
     hasVisionKey: Boolean(c.visionApiKey || c.apiKey),
+    pageImage: c.pageImage === 'never' || c.pageImage === 'always' ? c.pageImage : 'auto',
     effort: c.effort,
     hasKey: Boolean(c.apiKey),
     keyHint: c.apiKey ? c.apiKey.slice(0, 5) + '***' + c.apiKey.slice(-4) : ''
@@ -45,8 +47,8 @@ export function publicConfig() {
 
 export const EFFORTS = ['low', 'high', 'max']
 
-export function thinkingParams(cfg, effort) {
-  if (!/deepseek\.com/i.test(cfg.baseUrl)) return {}
-  const level = EFFORTS.includes(effort) ? effort : cfg.effort
-  return level ? { thinking: { type: 'enabled' }, reasoning_effort: level } : {}
+export function thinkingParams(cfg, effort, baseUrl = cfg.baseUrl) {
+  if (!/deepseek\.com/i.test(String(baseUrl || ''))) return {}
+  const level = EFFORTS.includes(effort) ? effort : EFFORTS.includes(cfg.effort) ? cfg.effort : 'high'
+  return { thinking: { type: 'enabled' }, reasoning_effort: level }
 }

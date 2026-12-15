@@ -60,6 +60,19 @@ function textOf(content) {
   return ''
 }
 
+function anthropicPart(part) {
+  if (!part || typeof part !== 'object') return null
+  if (part.type === 'text') return { type: 'text', text: part.text || '' }
+  if (part.type === 'tool_use' || part.type === 'tool_result' || part.type === 'image') return part
+  if (part.type === 'image_url') {
+    const url = part.image_url?.url || ''
+    const hit = url.match(/^data:([^;]+);base64,(.*)$/)
+    if (hit) return { type: 'image', source: { type: 'base64', media_type: hit[1], data: hit[2] } }
+    return { type: 'text', text: '[图片]' }
+  }
+  return null
+}
+
 function toAnthropic(messages) {
   const system = []
   const out = []
@@ -74,13 +87,29 @@ function toAnthropic(messages) {
       continue
     }
     if (m.role === 'user' && m._stableText) {
-      out.push({
-        role: 'user',
-        content: [
-          { type: 'text', text: m._stableText, cache_control: { type: 'ephemeral' } },
-          { type: 'text', text: m._volatileText || '' }
-        ]
-      })
+      const stable = m._stableText
+      const volatile = m._volatileText || ''
+      const combined = `${stable}\n\n${volatile}`
+      const content = []
+      let split = false
+      const addSplit = () => {
+        content.push({ type: 'text', text: stable, cache_control: { type: 'ephemeral' } })
+        if (volatile) content.push({ type: 'text', text: volatile })
+        split = true
+      }
+      if (typeof m.content === 'string') addSplit()
+      else {
+        for (const part of m.content || []) {
+          if (part?.type === 'text' && !split && (part.text === combined || part.text === stable)) {
+            addSplit()
+            continue
+          }
+          const converted = anthropicPart(part)
+          if (converted) content.push(converted)
+        }
+        if (!split) addSplit()
+      }
+      out.push({ role: 'user', content })
       continue
     }
     const role = m.role === 'assistant' ? 'assistant' : 'user'
@@ -229,7 +258,7 @@ export async function chat(messages, { maxTokens = 700, effort } = {}) {
   return j.choices?.[0]?.message?.content || ''
 }
 
-export async function streamChat(messages, onDelta, { signal, model, onReasoning, provider } = {}) {
+export async function streamChat(messages, onDelta, { signal, model, onReasoning, provider, effort } = {}) {
   const cfg = readConfig()
   if (!cfg.apiKey && !provider?.apiKey) throw new Error('未配置 API Key，请点右上角设置填写')
 
@@ -244,7 +273,7 @@ export async function streamChat(messages, onDelta, { signal, model, onReasoning
           stream: true,
           temperature: cfg.temperature,
           max_tokens: 2048,
-          ...thinkingParams(cfg)
+          ...thinkingParams(cfg, effort, base)
         })
 
   let res
@@ -395,7 +424,7 @@ function toolSpecsFor(format, specs) {
   )
 }
 
-async function openaiToolRound(cfg, messages, tools, { signal, onDelta, onReasoning, model, provider, webSearch, onWebEvent, onSources }) {
+async function openaiToolRound(cfg, messages, tools, { signal, onDelta, onReasoning, model, provider, webSearch, onWebEvent, onSources, effort }) {
   const webTools = [{ type: 'deepseek_web_search' }, { type: 'deepseek_read_url' }]
   const payload = JSON.stringify({
     model: model || cfg.model,
@@ -404,7 +433,8 @@ async function openaiToolRound(cfg, messages, tools, { signal, onDelta, onReason
     stream_options: { include_usage: true },
     temperature: cfg.temperature,
     max_tokens: 4096,
-    ...(webSearch ? { tools: webTools } : tools.length ? { tools, tool_choice: 'auto' } : {})
+    ...(webSearch ? { tools: webTools } : tools.length ? { tools, tool_choice: 'auto' } : {}),
+    ...thinkingParams(cfg, effort, provider?.baseUrl || cfg.baseUrl)
   })
   const res = await requestModel(cfg, payload, signal, provider)
   if (!res.ok) throw new Error(explain(res.status, await res.text()))
@@ -529,7 +559,7 @@ async function anthropicToolRound(cfg, messages, tools, { signal, onDelta, onRea
   return { text, calls, usage: normalizeUsage(usage, 'anthropic') }
 }
 
-export async function streamChatWithTools(messages, onDelta, { signal, model, onReasoning, provider, specs, exec, maxRounds = 6, webSearch, onWebEvent, onSources } = {}) {
+export async function streamChatWithTools(messages, onDelta, { signal, model, onReasoning, provider, specs, exec, maxRounds = 6, webSearch, onWebEvent, onSources, effort } = {}) {
   const cfg = readConfig()
   if (!cfg.apiKey && !provider?.apiKey) throw new Error('未配置 API Key，请点右上角设置填写')
   const base = provider?.baseUrl || cfg.baseUrl
@@ -540,7 +570,7 @@ export async function streamChatWithTools(messages, onDelta, { signal, model, on
     const round =
       format === 'anthropic'
         ? await anthropicToolRound(cfg, messages, [], { signal, onDelta, onReasoning, model, provider })
-        : await openaiToolRound(cfg, messages, [], { signal, onDelta, onReasoning, model, provider, webSearch: true, onWebEvent, onSources })
+        : await openaiToolRound(cfg, messages, [], { signal, onDelta, onReasoning, model, provider, webSearch: true, onWebEvent, onSources, effort })
     if (round.sources?.length) onSources?.(round.sources)
     return round.usage
   }
@@ -552,7 +582,7 @@ export async function streamChatWithTools(messages, onDelta, { signal, model, on
     const round =
       format === 'anthropic'
         ? await anthropicToolRound(cfg, messages, tools, { signal, onDelta, onReasoning, model, provider })
-        : await openaiToolRound(cfg, messages, tools, { signal, onDelta, onReasoning, model, provider })
+        : await openaiToolRound(cfg, messages, tools, { signal, onDelta, onReasoning, model, provider, effort })
     totalUsage = mergeUsage(totalUsage, round.usage)
     if (!round.calls.length) {
       if (totalUsage) totalUsage.rounds = rounds
@@ -586,8 +616,8 @@ export async function streamChatWithTools(messages, onDelta, { signal, model, on
         raw = '工具执行失败：' + (e.message || e)
       }
       const text = typeof raw === 'string' ? raw : String(raw?.text ?? '')
-      const image = raw && typeof raw === 'object' && raw.image ? raw.image : null
-      results.push({ call: c, text, image })
+      const images = Array.isArray(raw?.images) ? raw.images : raw?.image ? [raw.image] : []
+      results.push({ call: c, text, images })
     }
 
     if (format === 'anthropic') {
@@ -596,26 +626,26 @@ export async function streamChatWithTools(messages, onDelta, { signal, model, on
         content: results.map((r) => ({
           type: 'tool_result',
           tool_use_id: r.call.id,
-          content: r.image ? [{ type: 'text', text: r.text }, anthropicImageBlock(r.image)] : r.text
+          content: r.images.length ? [{ type: 'text', text: r.text }, ...r.images.map(anthropicImageBlock)] : r.text
         }))
       })
     } else {
       for (const r of results) {
         messages.push({ role: 'tool', tool_call_id: r.call.id, content: r.text })
       }
-      const imgs = results.filter((r) => r.image)
+      const imgs = results.flatMap((r) => r.images)
       if (imgs.length) {
         messages.push({
           role: 'user',
           content: [
             { type: 'text', text: '（下面是工具读取的页面截图，供识别图表、公式和文字层遗漏的内容。）' },
-            ...imgs.map((r) => ({ type: 'image_url', image_url: { url: r.image, detail: 'high' } }))
+            ...imgs.map((url) => ({ type: 'image_url', image_url: { url, detail: 'high' } }))
           ]
         })
       }
     }
   }
-  const finalUsage = await streamChat(messages, onDelta, { signal, model, onReasoning, provider })
+  const finalUsage = await streamChat(messages, onDelta, { signal, model, onReasoning, provider, effort })
   const merged = mergeUsage(totalUsage, finalUsage)
   if (merged) merged.rounds = rounds
   return merged

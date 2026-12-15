@@ -1,10 +1,11 @@
-﻿// 本地 API：把前端的 /api/* 请求映射到 IndexedDB + 浏览器内解析 + 模型代理
+// 本地 API：把前端的 /api/* 请求映射到 IndexedDB + 浏览器内解析 + 模型代理
 import * as db from './db.js'
 import { extract } from './extract.js'
 import { publicConfig, readConfig, writeConfig } from './config.js'
 import { chat, streamChat, streamChatWithTools, ocrImage, webResearch } from './llm.js'
 import { webToolSpecs, searchWeb, fetchWeb } from './websearch.js'
-import { buildAskMessages, buildSummaryMessages, treeToMarkdown, TOOL_SPECS, execTool } from './context.mjs'
+import { buildAskMessages, buildSummaryMessages, treeToMarkdown, TOOL_SPECS, execTool, resolveToolDoc } from './context.mjs'
+import { appendUsage, collectUsageRecords } from './usage.js'
 
 const json = (obj, status = 200) =>
   new Response(JSON.stringify(obj), {
@@ -54,17 +55,37 @@ export async function fileUrl(id) {
   return url
 }
 
-async function makeSummary(doc) {
-  if (doc.kind === 'image') return
-  try {
-    const s = await chat(buildSummaryMessages(doc), { maxTokens: 700, effort: 'low' })
-    if (s.trim()) {
-      doc.summary = s.trim()
-      await db.saveDoc(doc)
+const summaryTasks = new Map()
+function makeSummary(docOrId) {
+  const id = typeof docOrId === 'string' ? docOrId : docOrId?.id
+  if (!id) return Promise.resolve()
+  if (summaryTasks.has(id)) return summaryTasks.get(id)
+  const p = (async () => {
+    const doc = await db.getDoc(id)
+    if (!doc || doc.kind === 'image' || String(doc.summary || '').trim()) return
+    const hash = String(doc.hash || '')
+    let raw = ''
+    try {
+      raw = await chat(buildSummaryMessages(doc), { maxTokens: 700, effort: 'low' })
+    } catch (e) {
+      console.warn('[summary] failed:', e.message)
+      return
     }
-  } catch (e) {
-    console.warn('[summary] failed:', e.message)
-  }
+    const summary = String(raw || '').trim()
+    if (!summary) return
+    // 模型等待期间可能已改高亮/隐藏/指令/删除；事务内重读，只更新仍匹配的摘要。
+    await db.updateDoc(id, (latest) => {
+      if (!latest || latest.kind === 'image') return null
+      if (String(latest.hash || '') !== hash) return null
+      if (String(latest.summary || '').trim()) return null
+      latest.summary = summary
+      return latest
+    })
+  })().finally(() => {
+    if (summaryTasks.get(id) === p) summaryTasks.delete(id)
+  })
+  summaryTasks.set(id, p)
+  return p
 }
 
 function sseResponse(run) {
@@ -103,13 +124,83 @@ async function imageDocDataUrl(doc) {
   }
 }
 
-async function execWithPageImage(docs, docId, name, args) {
+const MAX_PAGE_IMAGES = 3
+
+function pageImageMode(cfg) {
+  return cfg?.pageImage === 'never' || cfg?.pageImage === 'always' ? cfg.pageImage : 'auto'
+}
+
+function pageImagesAllowed(cfg) {
+  return pageImageMode(cfg) !== 'never'
+}
+
+function wantPageImage(cfg, reason) {
+  const mode = pageImageMode(cfg)
+  if (mode === 'never') return false
+  if (mode === 'always') return true
+  return reason === 'ask' || reason === 'empty-text'
+}
+
+async function pageImageForDoc(target, pageNo) {
+  if (!target) return null
+  if (target.kind === 'image') return imageDocDataUrl(target)
+  if (target.kind === 'pdf') return globalThis.__dtPageImage?.(Math.max(1, Number(pageNo) || 1), target.id)
+  return null
+}
+
+function toolSpecsForCfg(cfg, webSearch) {
+  const base = pageImagesAllowed(cfg) ? TOOL_SPECS : TOOL_SPECS.filter((s) => s.name !== 'read_page_image')
+  return webSearch ? [...base, ...webToolSpecs()] : base
+}
+
+async function execWithPageImage(docs, docId, name, args, cfg, imageState) {
+  if (name === 'read_page_image') {
+    if (!pageImagesAllowed(cfg)) return '当前设置已禁用页图，不能查看或渲染页面图像；请仅依据可读文字回答。'
+    const target = resolveToolDoc(docs, args?.doc, docId)
+    if (!target) return '当前没有可读文档'
+    if (target.kind !== 'pdf' && target.kind !== 'image') return '这份文档没有可渲染的页面（不是 PDF/图片）'
+    if (imageState && imageState.imagesLeft <= 0) {
+      return `本轮已看过 ${MAX_PAGE_IMAGES} 张页图，不能再附截图；请根据已有信息作答。`
+    }
+    const pageNo = Math.max(1, Number(args?.page) || 1)
+    const img = await pageImageForDoc(target, pageNo).catch(() => null)
+    if (!img) return `《${target.title}》第 ${pageNo} 页渲染失败，可能文件损坏`
+    if (imageState) imageState.imagesLeft--
+    return { text: `《${target.title}》第 ${pageNo} 页的截图如下（共 ${(target.pages || []).length} 页）。`, image: img }
+  }
   const out = await execTool(docs, docId, name, args)
   if (name === 'read_page' && args && args.page) {
-    try {
-      const img = await globalThis.__dtPageImage?.(Number(args.page))
-      if (img) return { text: out, image: img }
-    } catch {}
+    const target = resolveToolDoc(docs, args.doc, docId)
+    if (!target || (target.kind !== 'pdf' && target.kind !== 'image')) return out
+    const page = (target.pages || []).find((p) => p.no === Number(args.page))
+    const emptyText = !page || String(page.text || '').trim().length < 120
+    if (!wantPageImage(cfg, emptyText ? 'empty-text' : 'tool')) return out
+    if (imageState && imageState.imagesLeft <= 0) return out
+    const img = await pageImageForDoc(target, args.page).catch(() => null)
+    if (img) {
+      if (imageState) imageState.imagesLeft--
+      return { text: out, image: img }
+    }
+  }
+  if (name === 'read_pages' && pageImagesAllowed(cfg)) {
+    const target = resolveToolDoc(docs, args?.doc, docId)
+    if (!target || !['pdf', 'image'].includes(target.kind)) return out
+    const from = Math.max(1, Number(args?.from) || 1)
+    const to = Math.min(Number(args?.to) || from, from + 2)
+    const images = []
+    const numbers = []
+    for (const page of target.pages || []) {
+      if (imageState.imagesLeft <= 0) break
+      if (page.no < from || page.no > to) continue
+      const sparse = String(page.text || '').trim().length < 120
+      if (!wantPageImage(cfg, sparse ? 'empty-text' : 'tool')) continue
+      const img = await pageImageForDoc(target, page.no).catch(() => null)
+      if (!img) continue
+      images.push(img)
+      numbers.push(page.no)
+      imageState.imagesLeft--
+    }
+    if (images.length) return { text: out + '\n附图页码（按顺序）：' + numbers.join('、'), images }
   }
   return out
 }
@@ -127,12 +218,16 @@ async function handleAsk(init) {
 
   const tree = await docTree(body.docId)
   const cfg = readConfig()
+  const allowPageImage = pageImagesAllowed(cfg)
+  const imageState = { imagesLeft: MAX_PAGE_IMAGES }
   const id = hex(6)
   let pageImage = body.image || null
-  if (!pageImage && (doc.kind === 'pdf' || doc.kind === 'image')) {
+  if (pageImage) imageState.imagesLeft--
+  if (!pageImage && (doc.kind === 'pdf' || doc.kind === 'image') && wantPageImage(cfg, 'ask')) {
     try {
-      pageImage = doc.kind === 'image' ? await imageDocDataUrl(doc) : await globalThis.__dtPageImage?.(body.anchor?.page || 1)
+      pageImage = await pageImageForDoc(doc, body.anchor?.page || 1)
     } catch {}
+    if (pageImage) imageState.imagesLeft--
   }
   if (body.web && !/deepseek\.com/i.test(String(cfg.baseUrl))) {
     return json({ error: '联网搜索仅支持 DeepSeek 官方接口' }, 400)
@@ -153,8 +248,13 @@ async function handleAsk(init) {
     status: 'streaming',
     createdAt: Date.now()
   }
-  tree.nodes[id] = node
-  await saveDocTree(body.docId, tree)
+  if (body.image) node.hadImage = true
+  await withTreeWriteLock(() =>
+    db.updateTree(treeKeyForDoc(body.docId), (latest) => {
+      latest.nodes[id] = node
+      return latest
+    })
+  )
 
   const ac = new AbortController()
   let timedOut = false
@@ -181,7 +281,7 @@ async function handleAsk(init) {
       if (node.sources?.length) send({ type: 'web-sources', sources: node.sources })
     }
     try {
-      const messages = buildAskMessages({ docs, tree, node, image: pageImage, webSearch })
+      const messages = buildAskMessages({ docs, tree, node, image: pageImage, webSearch, allowPageImage })
       const usage = await streamChatWithTools(
         messages,
         (d) => {
@@ -192,7 +292,7 @@ async function handleAsk(init) {
           signal: ac.signal,
           model: useModel,
           provider,
-          specs: webSearch ? [...TOOL_SPECS, ...webToolSpecs()] : TOOL_SPECS,
+          specs: toolSpecsForCfg(cfg, webSearch),
           exec: async (name, args) => {
             if (name === 'web_search' && webSearch) {
               send({ type: 'web', status: 'searching' })
@@ -206,7 +306,7 @@ async function handleAsk(init) {
               addSources(r.sources)
               return JSON.stringify({ title: r.title, url: r.url, content: r.content })
             }
-            return execWithPageImage(docs, doc.id, name, args)
+            return execWithPageImage(docs, doc.id, name, args, cfg, imageState)
           },
           onTool: (t) => send({ type: 'tool', name: t.name, args: t.args }),
           onReasoning: (t) => {
@@ -216,8 +316,8 @@ async function handleAsk(init) {
         }
       )
       if (usage) {
-        node.usage = usage
-        send({ type: 'usage', usage })
+        appendUsage(node, usage, { docId: doc.id })
+        send({ type: 'usage', usage: node.usage })
       }
       if (node.sources?.length) {
         const seen = new Set()
@@ -242,7 +342,15 @@ async function handleAsk(init) {
     if (init?.signal) init.signal.removeEventListener('abort', onAbort)
     if (node.reasoning) node.reasoning = node.reasoning.slice(0, 6000)
     delete node.status
-    await saveDocTree(body.docId, tree)
+    await withTreeWriteLock(() =>
+      db.updateTree(treeKeyForDoc(body.docId), (latest) => {
+        const cur = latest.nodes[node.id]
+        if (!cur) return null
+        applyTaskNodeFields(cur, node)
+        Object.assign(node, cur)
+        return latest
+      })
+    )
     send({ type: 'done', node })
   })
 }
@@ -269,13 +377,76 @@ function writeGroups(groups) {
 function groupOfDoc(docId) {
   return readGroups().find((g) => g.docIds.includes(docId)) || null
 }
-async function docTree(docId) {
+let treeWriteChain = Promise.resolve()
+function withTreeWriteLock(fn) {
+  const run = treeWriteChain.catch(() => {}).then(fn)
+  treeWriteChain = run.catch(() => {})
+  return run
+}
+
+const TASK_NODE_FIELDS = ['answer', 'reasoning', 'sources', 'usage', 'usageEvents', 'status', 'stopped', 'error']
+
+// 比较结构化节点时忽略对象键顺序，数组顺序仍有意义。
+function sameValue(a, b) {
+  if (Object.is(a, b)) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false
+  if (Array.isArray(a) !== Array.isArray(b)) return false
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length &&
+    keys.every((k) => Object.hasOwn(b, k) && sameValue(a[k], b[k]))
+}
+
+class NodeConflict extends Error {}
+
+function mergeNodes(nodes, incoming) {
+  for (const [id, node] of Object.entries(incoming || {})) {
+    if (Object.hasOwn(nodes, id)) {
+      if (!sameValue(nodes[id], node)) throw new NodeConflict('节点 ' + id + ' 存在不同版本，已取消合并，原数据保留。')
+    } else nodes[id] = node
+  }
+}
+
+function changeGroup(fn) {
+  return withTreeWriteLock(fn).catch((err) => {
+    if (err instanceof NodeConflict) return json({ error: err.message }, 409)
+    throw err
+  })
+}
+
+function treeForSingleDoc(tree, docId) {
+  const all = tree?.nodes || {}
+  const keep = new Set()
+  for (const [id, n] of Object.entries(all)) {
+    if (n?.docId !== docId) continue
+    // 按映射键追溯，遇到已访问的祖先（包括环）即止。
+    let key = id
+    while (key && Object.hasOwn(all, key) && !keep.has(key)) {
+      keep.add(key)
+      key = all[key]?.parentId
+    }
+  }
+  const nodes = {}
+  for (const id of keep) nodes[id] = all[id]
+  return { nodes }
+}
+
+function applyTaskNodeFields(target, source) {
+  for (const key of TASK_NODE_FIELDS) {
+    if (Object.hasOwn(source, key)) target[key] = source[key]
+    else delete target[key]
+  }
+  return target
+}
+
+function treeKeyForDoc(docId) {
   const g = groupOfDoc(docId)
-  return db.getTree(g ? 'group:' + g.id : docId)
+  return g ? 'group:' + g.id : docId
+}
+async function docTree(docId) {
+  return db.getTree(treeKeyForDoc(docId))
 }
 async function saveDocTree(docId, tree) {
-  const g = groupOfDoc(docId)
-  await db.saveTree(g ? 'group:' + g.id : docId, tree)
+  await db.saveTree(treeKeyForDoc(docId), tree)
 }
 
 async function handleApi(path, init) {
@@ -296,7 +467,11 @@ async function handleApi(path, init) {
     const docs = await db.listDocsRaw()
     const groups = readGroups()
     const groupName = new Map(groups.map((g) => [g.id, g.name]))
-    const seen = new Set()
+    const groupOf = new Map()
+    for (const g of groups) for (const id of g.docIds || []) groupOf.set(id, g.id)
+    const docById = new Map(docs.map((d) => [d.id, d]))
+    const seenTrees = new Set()
+    const seenEvents = new Map()
     const totals = { input: 0, output: 0, cacheHit: 0, cacheMiss: 0, total: 0, requests: 0, rounds: 0 }
     const dayMap = new Map()
     const docMap = new Map()
@@ -306,36 +481,49 @@ async function handleApi(path, init) {
       return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`
     }
     for (const doc of docs) {
-      const key = doc.groupId || doc.id
-      if (seen.has(key)) continue
-      seen.add(key)
+      const treeKey = groupOf.get(doc.id) || doc.id
+      if (seenTrees.has(treeKey)) continue
+      seenTrees.add(treeKey)
       const tree = await docTree(doc.id)
-      for (const n of Object.values(tree.nodes || {})) {
-        const u = n.usage
-        if (!u) continue
-        totals.input += u.input || 0
-        totals.output += u.output || 0
-        totals.cacheHit += u.cacheHit || 0
-        totals.cacheMiss += u.cacheMiss || 0
-        totals.total += u.total || (u.input || 0) + (u.output || 0)
-        totals.requests += 1
-        totals.rounds += u.rounds || 1
-        const dk = dayKey(n.createdAt || Date.now())
-        if (!dayMap.has(dk)) dayMap.set(dk, { date: dk, input: 0, output: 0, cacheHit: 0, cacheMiss: 0, total: 0, requests: 0 })
-        const dd = dayMap.get(dk)
-        dd.input += u.input || 0
-        dd.output += u.output || 0
-        dd.cacheHit += u.cacheHit || 0
-        dd.cacheMiss += u.cacheMiss || 0
-        dd.total += u.total || (u.input || 0) + (u.output || 0)
-        dd.requests += 1
-        if (!docMap.has(key)) docMap.set(key, { title: doc.groupId ? groupName.get(doc.groupId) || doc.title : doc.title, total: 0, cacheHit: 0, cacheMiss: 0, requests: 0 })
-        const dm = docMap.get(key)
-        dm.total += u.total || (u.input || 0) + (u.output || 0)
-        dm.cacheHit += u.cacheHit || 0
-        dm.cacheMiss += u.cacheMiss || 0
-        dm.requests += 1
+      for (const record of collectUsageRecords(tree, doc.id)) {
+        if (seenEvents.has(record.id)) continue
+        seenEvents.set(record.id, record)
       }
+    }
+    for (const u of seenEvents.values()) {
+      totals.input += u.input
+      totals.output += u.output
+      totals.cacheHit += u.cacheHit
+      totals.cacheMiss += u.cacheMiss
+      totals.total += u.total
+      totals.requests += 1
+      totals.rounds += u.rounds || 1
+      const dk = dayKey(u.at || Date.now())
+      if (!dayMap.has(dk)) dayMap.set(dk, { date: dk, input: 0, output: 0, cacheHit: 0, cacheMiss: 0, total: 0, requests: 0 })
+      const dd = dayMap.get(dk)
+      dd.input += u.input
+      dd.output += u.output
+      dd.cacheHit += u.cacheHit
+      dd.cacheMiss += u.cacheMiss
+      dd.total += u.total
+      dd.requests += 1
+      const owner = docById.get(u.docId) || doc
+      const gid = groupOf.get(owner.id) || null
+      const key = gid || owner.id
+      if (!docMap.has(key)) {
+        docMap.set(key, {
+          title: gid ? groupName.get(gid) || owner.title : owner.title || '未知文档',
+          total: 0,
+          cacheHit: 0,
+          cacheMiss: 0,
+          requests: 0
+        })
+      }
+      const dm = docMap.get(key)
+      dm.total += u.total
+      dm.cacheHit += u.cacheHit
+      dm.cacheMiss += u.cacheMiss
+      dm.requests += 1
     }
     const hitRate = totals.cacheHit + totals.cacheMiss > 0 ? totals.cacheHit / (totals.cacheHit + totals.cacheMiss) : 0
     return json({
@@ -384,10 +572,16 @@ async function handleApi(path, init) {
         } catch {}
       }
       if (h !== hash) continue
-      d.hidden = false
-      d.filename = name
-      d.updatedAt = Date.now()
-      await db.saveDoc(d)
+      const revived = await db.updateDoc(d.id, (latest) => {
+        if (!latest) return null
+        if (!latest.hash && h) latest.hash = h
+        latest.hidden = false
+        latest.filename = name
+        latest.updatedAt = Date.now()
+        return latest
+      })
+      if (!revived) continue
+      makeSummary(revived.id)
       return json({ doc: { id: d.id, title: d.title, kind: d.kind, pages: (d.pages || []).length }, revived: true })
     }
 
@@ -438,64 +632,126 @@ async function handleApi(path, init) {
   }
 
   if (p === '/api/group' && method === 'POST') {
-    const body = await bodyJson(init)
-    const ids = Array.isArray(body.docIds) ? body.docIds.filter(Boolean).slice(0, 50) : []
-    if (ids.length < 2) return json({ error: '至少选择两份文档' }, 400)
-    const groups = readGroups()
-    const id = hex(4)
-    const nodes = {}
-    for (const docId of ids) {
-      const own = await db.getTree(docId)
-      Object.assign(nodes, own.nodes || {})
-    }
-    await db.saveTree('group:' + id, { nodes })
-    for (const g of groups) g.docIds = g.docIds.filter((d) => !ids.includes(d))
-    const kept = groups.filter((g) => g.docIds.length >= 2)
-    kept.push({ id, name: String(body.name || '').trim() || `组 ${kept.length + 1}`, docIds: [...ids], createdAt: Date.now() })
-    writeGroups(kept)
-    return json({ group: kept[kept.length - 1] })
+    return changeGroup(async () => {
+      const body = await bodyJson(init)
+      const ids = Array.isArray(body.docIds) ? [...new Set(body.docIds.filter(Boolean))].slice(0, 50) : []
+      if (ids.length < 2) return json({ error: '至少选择两份文档' }, 400)
+      const groups = readGroups()
+      const id = hex(4)
+      const nodes = {}
+      const selected = new Set(ids)
+      const fromGroups = new Set()
+      const treeCache = new Map()
+      const readG = async (gid) => {
+        if (!treeCache.has(gid)) treeCache.set(gid, await db.getTree('group:' + gid))
+        return treeCache.get(gid)
+      }
+      for (const g of groups) {
+        const members = g.docIds || []
+        const moving = members.filter((d) => selected.has(d))
+        if (!moving.length) continue
+        for (const docId of moving) fromGroups.add(docId)
+        const tree = await readG(g.id)
+        if (moving.length === members.length) mergeNodes(nodes, tree.nodes || {})
+        else for (const docId of moving) mergeNodes(nodes, treeForSingleDoc(tree, docId).nodes)
+      }
+      for (const docId of ids) {
+        if (fromGroups.has(docId)) continue
+        mergeNodes(nodes, (await db.getTree(docId)).nodes || {})
+      }
+      for (const g of groups) {
+        if (!(g.docIds || []).some((d) => selected.has(d))) continue
+        const remaining = (g.docIds || []).filter((d) => !selected.has(d))
+        if (remaining.length >= 2) {
+          g.docIds = remaining
+        } else {
+          const tree = await readG(g.id)
+          for (const docId of remaining) await db.saveTree(docId, structuredClone(tree))
+          g.docIds = []
+        }
+      }
+      const kept = groups.filter((g) => (g.docIds || []).length >= 2)
+      kept.push({ id, name: String(body.name || '').trim() || `组 ${kept.length + 1}`, docIds: [...ids], createdAt: Date.now() })
+      await db.saveTree('group:' + id, { nodes })
+      writeGroups(kept)
+      return json({ group: kept[kept.length - 1] })
+    })
   }
 
   if (p === '/api/group/update' && method === 'POST') {
-    const body = await bodyJson(init)
-    const groups = readGroups()
-    const g = groups.find((x) => x.id === body.id)
-    const add = Array.isArray(body.add) ? body.add.filter(Boolean) : []
-    const remove = Array.isArray(body.remove) ? body.remove.filter(Boolean) : []
-    if (!g) return json({ group: null, dissolved: true })
-    if (typeof body.name === 'string' && body.name.trim()) g.name = body.name.trim()
-    const tree = await db.getTree('group:' + g.id)
-    for (const docId of remove) {
-      await db.saveTree(docId, tree)
-    }
-    g.docIds = g.docIds.filter((d) => !remove.includes(d))
-    for (const docId of add) {
-      const own = await db.getTree(docId)
-      Object.assign(tree.nodes, own.nodes || {})
-      for (const other of groups) if (other.id !== g.id) other.docIds = other.docIds.filter((d) => d !== docId)
-      if (!g.docIds.includes(docId)) g.docIds.push(docId)
-    }
-    await db.saveTree('group:' + g.id, tree)
-    // 少于 2 份自动解散
-    for (const x of [...groups]) {
-      if (x.docIds.length >= 2) continue
-      const tx = await db.getTree('group:' + x.id)
-      for (const docId of x.docIds) await db.saveTree(docId, tx)
-      groups.splice(groups.indexOf(x), 1)
-    }
-    writeGroups(groups)
-    return json({ group: groups.find((x) => x.id === g.id) || null, dissolved: !groups.some((x) => x.id === g.id) })
+    return changeGroup(async () => {
+      const body = await bodyJson(init)
+      const groups = readGroups()
+      const g = groups.find((x) => x.id === body.id)
+      const add = Array.isArray(body.add) ? [...new Set(body.add.filter(Boolean))] : []
+      const remove = Array.isArray(body.remove) ? [...new Set(body.remove.filter(Boolean))] : []
+      if (!g) return json({ error: '分组不存在，请刷新后重试' }, 404)
+      if (typeof body.name === 'string' && body.name.trim()) g.name = body.name.trim()
+      const tree = await db.getTree('group:' + g.id)
+      const removedSnapshot = structuredClone(tree)
+      if (remove.some((id) => !g.docIds.includes(id))) {
+        return json({ error: '成员已变化，请刷新分组后重试' }, 409)
+      }
+      g.docIds = (g.docIds || []).filter((d) => !remove.includes(d))
+
+      const addIds = add.filter((d) => !remove.includes(d) && !g.docIds.includes(d))
+      const otherAdds = new Map()
+      const standaloneAdds = []
+      for (const docId of addIds) {
+        const other = groups.find((x) => x.id !== g.id && (x.docIds || []).includes(docId))
+        if (other) {
+          if (!otherAdds.has(other.id)) otherAdds.set(other.id, { group: other, tree: await db.getTree('group:' + other.id), docs: [] })
+          otherAdds.get(other.id).docs.push(docId)
+        } else {
+          standaloneAdds.push(docId)
+        }
+      }
+      for (const info of otherAdds.values()) {
+        const members = info.group.docIds || []
+        if (info.docs.length === members.length) mergeNodes(tree.nodes, info.tree.nodes || {})
+        else for (const docId of info.docs) mergeNodes(tree.nodes, treeForSingleDoc(info.tree, docId).nodes)
+      }
+      for (const docId of standaloneAdds) mergeNodes(tree.nodes, (await db.getTree(docId)).nodes || {})
+
+      // 全部冲突校验通过后才允许写入独立树。
+      for (const docId of remove) await db.saveTree(docId, structuredClone(removedSnapshot))
+      for (const docId of standaloneAdds) if (!g.docIds.includes(docId)) g.docIds.push(docId)
+      for (const info of otherAdds.values()) {
+        const moving = new Set(info.docs)
+        info.group.docIds = (info.group.docIds || []).filter((d) => !moving.has(d))
+        for (const docId of info.docs) if (!g.docIds.includes(docId)) g.docIds.push(docId)
+      }
+      for (const x of [...groups]) {
+        if (x.id === g.id) continue
+        if ((x.docIds || []).length >= 2) continue
+        const tx = otherAdds.get(x.id)?.tree || (await db.getTree('group:' + x.id))
+        for (const docId of x.docIds || []) await db.saveTree(docId, structuredClone(tx))
+        const idx = groups.indexOf(x)
+        if (idx >= 0) groups.splice(idx, 1)
+      }
+      if ((g.docIds || []).length < 2) {
+        for (const docId of g.docIds || []) await db.saveTree(docId, structuredClone(tree))
+        const idx = groups.indexOf(g)
+        if (idx >= 0) groups.splice(idx, 1)
+      } else {
+        await db.saveTree('group:' + g.id, tree)
+      }
+      writeGroups(groups)
+      return json({ group: groups.find((x) => x.id === g.id) || null, dissolved: !groups.some((x) => x.id === g.id) })
+    })
   }
 
   if (p === '/api/group/dissolve' && method === 'POST') {
-    const body = await bodyJson(init)
-    const groups = readGroups()
-    const g = groups.find((x) => x.id === body.id)
-    if (!g) return json({ error: '组不存在' }, 404)
-    const tree = await db.getTree('group:' + g.id)
-    for (const docId of g.docIds) await db.saveTree(docId, tree)
-    writeGroups(groups.filter((x) => x.id !== g.id))
-    return json({ ok: true })
+    return withTreeWriteLock(async () => {
+      const body = await bodyJson(init)
+      const groups = readGroups()
+      const g = groups.find((x) => x.id === body.id)
+      if (!g) return json({ error: '组不存在' }, 404)
+      const tree = await db.getTree('group:' + g.id)
+      for (const docId of g.docIds) await db.saveTree(docId, structuredClone(tree))
+      writeGroups(groups.filter((x) => x.id !== g.id))
+      return json({ ok: true })
+    })
   }
 
   if (p === '/api/doc/restore' && method === 'POST') {
@@ -533,17 +789,18 @@ async function handleApi(path, init) {
 
   if (p === '/api/instruction/remove' && method === 'POST') {
     const body = await bodyJson(init)
-    const doc = await db.getDoc(body.docId)
-    if (!doc) return json({ error: '文档不存在' }, 404)
-    if (body.clear) doc.instructions = []
-    else {
-      const list = Array.isArray(doc.instructions) ? doc.instructions : []
-      const i = Number(body.index)
-      if (Number.isInteger(i) && i >= 0 && i < list.length) list.splice(i, 1)
-      doc.instructions = list
-    }
-    await db.saveDoc(doc)
-    return json({ ok: true, count: doc.instructions.length, instructions: doc.instructions })
+    const saved = await db.updateDoc(body.docId, (doc) => {
+      if (body.clear) doc.instructions = []
+      else {
+        const list = Array.isArray(doc.instructions) ? doc.instructions : []
+        const i = Number(body.index)
+        if (Number.isInteger(i) && i >= 0 && i < list.length) list.splice(i, 1)
+        doc.instructions = list
+      }
+      return doc
+    })
+    if (!saved) return json({ error: '文档不存在' }, 404)
+    return json({ ok: true, count: saved.instructions.length, instructions: saved.instructions })
   }
 
   if (p === '/api/instruction' && method === 'POST') {
@@ -553,8 +810,11 @@ async function handleApi(path, init) {
     const text = String(body.text || '').trim().slice(0, 500)
     if (!text) return json({ error: '指令不能为空' }, 400)
     if (/^(清除|清空).*指令$/.test(text)) {
-      doc.instructions = []
-      await db.saveDoc(doc)
+      const saved = await db.updateDoc(body.docId, (latest) => {
+        latest.instructions = []
+        return latest
+      })
+      if (!saved) return json({ error: '文档不存在' }, 404)
       return json({ ok: true, count: 0, reply: '已清除所有指令' })
     }
     const cfg = readConfig()
@@ -570,9 +830,12 @@ async function handleApi(path, init) {
       )
       reply = String(s || '').trim().slice(0, 60)
     } catch {}
-    doc.instructions = [...(doc.instructions || []), text].slice(-20)
-    await db.saveDoc(doc)
-    return json({ ok: true, count: doc.instructions.length, reply })
+    const saved = await db.updateDoc(body.docId, (latest) => {
+      latest.instructions = [...(latest.instructions || []), text].slice(-20)
+      return latest
+    })
+    if (!saved) return json({ error: '文档不存在' }, 404)
+    return json({ ok: true, count: saved.instructions.length, reply })
   }
 
   if (p === '/api/ask/resume' && method === 'POST') {
@@ -588,13 +851,16 @@ async function handleApi(path, init) {
     const node = tree.nodes[body.nodeId]
     if (!node) return json({ error: '这条回答不存在' }, 404)
 
+    const allowPageImage = pageImagesAllowed(cfg)
+    const imageState = { imagesLeft: MAX_PAGE_IMAGES }
     let resumeImage = null
-    if (doc.kind === 'pdf') {
+    if (!node.hadImage && (doc.kind === 'pdf' || doc.kind === 'image') && wantPageImage(cfg, 'ask')) {
       try {
-        resumeImage = doc.kind === 'image' ? await imageDocDataUrl(doc) : await globalThis.__dtPageImage?.(node.anchor?.page || 1)
+        resumeImage = await pageImageForDoc(doc, node.anchor?.page || 1)
       } catch {}
+      if (resumeImage) imageState.imagesLeft--
     }
-    const messages = buildAskMessages({ docs, tree, node, image: resumeImage })
+    const messages = buildAskMessages({ docs, tree, node, image: resumeImage, allowPageImage })
     messages.push({ role: 'assistant', content: node.answer || '（还没有任何内容）' })
     messages.push({ role: 'user', content: '（上面的回答被中断了。请从断点处继续写，不要重复已有内容，也不要重新开头。）' })
 
@@ -612,8 +878,8 @@ async function handleApi(path, init) {
             provider: resumeImage
               ? { baseUrl: cfg.visionBaseUrl || cfg.baseUrl, apiKey: cfg.visionApiKey || cfg.apiKey, format: cfg.visionFormat || cfg.apiFormat }
               : null,
-            specs: TOOL_SPECS,
-            exec: (name, args) => execWithPageImage(docs, doc.id, name, args),
+            specs: toolSpecsForCfg(cfg, false),
+            exec: (name, args) => execWithPageImage(docs, doc.id, name, args, cfg, imageState),
             onTool: (t2) => send({ type: 'tool', name: t2.name, args: t2.args }),
             onReasoning: (t2) => {
               node.reasoning = (node.reasoning || '') + t2
@@ -622,15 +888,7 @@ async function handleApi(path, init) {
           }
         )
         if (usage) {
-          const prev = node.usage || {}
-          node.usage = {
-            input: (prev.input || 0) + usage.input,
-            output: (prev.output || 0) + usage.output,
-            cacheHit: (prev.cacheHit || 0) + usage.cacheHit,
-            cacheMiss: (prev.cacheMiss || 0) + usage.cacheMiss,
-            total: (prev.total || 0) + usage.total,
-            rounds: (prev.rounds || 0) + (usage.rounds || 1)
-          }
+          appendUsage(node, usage, { docId: doc.id })
           send({ type: 'usage', usage: node.usage })
         }
         delete node.stopped
@@ -640,7 +898,15 @@ async function handleApi(path, init) {
       }
       if (node.reasoning) node.reasoning = node.reasoning.slice(0, 6000)
       delete node.status
-      await saveDocTree(body.docId, tree)
+      await withTreeWriteLock(() =>
+        db.updateTree(treeKeyForDoc(body.docId), (latest) => {
+          const cur = latest.nodes[node.id]
+          if (!cur) return null
+          applyTaskNodeFields(cur, node)
+          Object.assign(node, cur)
+          return latest
+        })
+      )
       send({ type: 'done', node })
     })
   }
@@ -649,30 +915,38 @@ async function handleApi(path, init) {
 
   if (p === '/api/highlights' && method === 'POST') {
     const body = await bodyJson(init)
-    const doc = await db.getDoc(body.docId)
-    if (!doc) return json({ error: '文档不存在' }, 404)
-    doc.highlights = Array.isArray(body.highlights) ? body.highlights.slice(0, 3000) : []
-    await db.saveDoc(doc)
-    return json({ ok: true, count: doc.highlights.length })
+    let count = 0
+    const saved = await db.updateDoc(body.docId, (doc) => {
+      doc.highlights = Array.isArray(body.highlights) ? body.highlights.slice(0, 3000) : []
+      count = doc.highlights.length
+      return doc
+    })
+    if (!saved) return json({ error: '文档不存在' }, 404)
+    return json({ ok: true, count })
   }
 
   if (p === '/api/node/delete' && method === 'POST') {
     const { docId, nodeId } = await bodyJson(init)
-    const tree = await docTree(docId)
-    const kill = new Set([nodeId])
-    let grew = true
-    while (grew) {
-      grew = false
-      for (const n of Object.values(tree.nodes)) {
-        if (n.parentId && kill.has(n.parentId) && !kill.has(n.id)) {
-          kill.add(n.id)
-          grew = true
+    let removed = []
+    await withTreeWriteLock(() =>
+      db.updateTree(treeKeyForDoc(docId), (tree) => {
+        const kill = new Set([nodeId])
+        let grew = true
+        while (grew) {
+          grew = false
+          for (const n of Object.values(tree.nodes)) {
+            if (n.parentId && kill.has(n.parentId) && !kill.has(n.id)) {
+              kill.add(n.id)
+              grew = true
+            }
+          }
         }
-      }
-    }
-    for (const id of kill) delete tree.nodes[id]
-    await saveDocTree(docId, tree)
-    return json({ removed: [...kill] })
+        for (const id of kill) delete tree.nodes[id]
+        removed = [...kill]
+        return tree
+      })
+    )
+    return json({ removed })
   }
 
   {

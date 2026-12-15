@@ -1,4 +1,4 @@
-﻿// 移动端本地存储：IndexedDB
+// 移动端本地存储：IndexedDB
 const DB_NAME = 'doctree'
 const DB_VER = 1
 let dbp = null
@@ -70,13 +70,46 @@ export async function listDocsRaw() {
   return wrap(db.transaction('docs').objectStore('docs').getAll())
 }
 
+// 单文档读改写事务：mutate 必须是同步函数，网络请求要在事务外完成。
+export async function updateDoc(id, mutate) {
+  const db = await open()
+  return new Promise((resolve, reject) => {
+    let out = null
+    let failed = null
+    const t = db.transaction('docs', 'readwrite')
+    const s = t.objectStore('docs')
+    const req = s.get(id)
+    req.onsuccess = () => {
+      const cur = req.result
+      if (!cur) return
+      try {
+        const next = mutate(cur)
+        if (!next) return
+        next.id = cur.id
+        out = next
+        s.put(next)
+      } catch (e) {
+        failed = e
+        try {
+          t.abort()
+        } catch {}
+      }
+    }
+    req.onerror = () => {
+      failed = req.error
+    }
+    t.oncomplete = () => resolve(out)
+    t.onerror = () => reject(failed || t.error)
+  })
+}
+
 export async function setHidden(id, hidden) {
-  const doc = await getDoc(id)
-  if (!doc) return false
-  doc.hidden = Boolean(hidden)
-  doc.updatedAt = Date.now()
-  await saveDoc(doc)
-  return true
+  const saved = await updateDoc(id, (doc) => {
+    doc.hidden = Boolean(hidden)
+    doc.updatedAt = Date.now()
+    return doc
+  })
+  return Boolean(saved)
 }
 
 export async function saveDoc(doc) {
@@ -100,6 +133,40 @@ export async function getTree(docId) {
 export async function saveTree(docId, tree) {
   const db = await open()
   return wrap(db.transaction('trees', 'readwrite').objectStore('trees').put({ ...tree, docId }))
+}
+
+// 按实际树键（docId 或 group:<id>）做事务内读改写。
+// mutate 必须是同步函数；网络、摘要、渲染等异步工作全部放在事务外。
+export async function updateTree(treeKey, mutate) {
+  const db = await open()
+  return new Promise((resolve, reject) => {
+    let out = null
+    let failed = null
+    const t = db.transaction('trees', 'readwrite')
+    const s = t.objectStore('trees')
+    const req = s.get(treeKey)
+    req.onsuccess = () => {
+      const cur = req.result || { docId: treeKey, nodes: {} }
+      if (!cur.nodes || typeof cur.nodes !== 'object') cur.nodes = {}
+      try {
+        const next = mutate(cur)
+        if (!next) return
+        next.docId = treeKey
+        out = next
+        s.put(next)
+      } catch (e) {
+        failed = e
+        try {
+          t.abort()
+        } catch {}
+      }
+    }
+    req.onerror = () => {
+      failed = req.error
+    }
+    t.oncomplete = () => resolve(out)
+    t.onerror = () => reject(failed || t.error)
+  })
 }
 
 export async function saveFile(id, blob, ext) {

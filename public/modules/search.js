@@ -27,11 +27,47 @@ export function closeSearch() {
   S.searchQ = ''
   $('#search-count').textContent = '0/0'
   document.querySelectorAll('.search-hit').forEach((x) => x.remove())
+  sheetIndexCache = null
+}
+
+let sheetIndexCache = null
+
+function buildSheetIndex(sheet) {
+  const walker = document.createTreeWalker(sheet, NodeFilter.SHOW_TEXT)
+  const nodes = []
+  const starts = []
+  let text = ''
+  let n
+  while ((n = walker.nextNode())) {
+    nodes.push(n)
+    starts.push(text.length)
+    text += n.textContent
+  }
+  return { sheet, nodes, starts, text }
+}
+
+function getSheetIndex(force = false) {
+  const sheet = $('#sheet')
+  if (!sheet) return null
+  if (force || !sheetIndexCache || sheetIndexCache.sheet !== sheet) sheetIndexCache = buildSheetIndex(sheet)
+  return sheetIndexCache
 }
 
 export function collectMatches(q) {
-  const needle = q.toLowerCase()
+  const needle = String(q || '').toLowerCase()
   const out = []
+  if (S.doc?.kind !== 'pdf') {
+    // 普通文档按实际渲染后的文字计数，和下面 Range 选区用的是同一份文本节点偏移表。
+    const idx = getSheetIndex(true)
+    if (!idx || !needle) return out
+    const hay = idx.text.toLowerCase()
+    let i = 0
+    while (out.length < 800 && (i = hay.indexOf(needle, i)) !== -1) {
+      out.push({ page: 1, ordinal: out.length })
+      i += Math.max(1, needle.length)
+    }
+    return out
+  }
   for (const p of S.doc?.pages || []) {
     const hay = (p.text || '').toLowerCase()
     let i = 0
@@ -47,6 +83,7 @@ export function collectMatches(q) {
 
 export function runSearch(q) {
   S.searchQ = q
+  sheetIndexCache = null
   S.matches = q ? collectMatches(q) : []
   S.matchIdx = S.matches.length ? 0 : -1
   if (!S.matches.length) {
@@ -65,13 +102,14 @@ export async function jumpMatch(dir) {
   $('#search-count').textContent = `${S.matchIdx + 1}/${total}`
   const q = S.searchQ
   if (!q) return
+  document.querySelectorAll('.search-hit.current').forEach((x) => x.remove())
   if (S.doc.kind === 'pdf') {
     deps.gotoPage(m.page)
     const pageEl = await waitPageRendered(m.page)
     paintInPage(pageEl, q, m.ordinal || 0)
     pageEl?.scrollIntoView({ block: 'center' })
   } else {
-    paintInSheet(q)
+    paintInSheet(q, m.ordinal || 0)
   }
 }
 
@@ -136,29 +174,34 @@ export function paintInPage(pageEl, q, activeOrdinal = 0) {
   }
 }
 
-export function paintInSheet(q) {
+export function paintInSheet(q, activeOrdinal = 0) {
   const sheet = $('#sheet')
   if (!sheet) return
-  const walker = document.createTreeWalker(sheet, NodeFilter.SHOW_TEXT)
-  const nodes = []
-  const starts = []
-  let text = ''
-  let n
-  while ((n = walker.nextNode())) {
-    nodes.push(n)
-    starts.push(text.length)
-    text += n.textContent
+  document.querySelectorAll('#sheet .search-hit').forEach((x) => x.remove())
+  const idx = getSheetIndex()
+  if (!idx || !idx.nodes.length) return
+  const needle = String(q || '').toLowerCase()
+  if (!needle) return
+  const hay = idx.text.toLowerCase()
+  let i = -1
+  let from = 0
+  for (let k = 0; k <= activeOrdinal; k++) {
+    i = hay.indexOf(needle, from)
+    if (i < 0) return
+    from = i + Math.max(1, needle.length)
   }
-  const i = text.toLowerCase().indexOf(q.toLowerCase())
-  if (i < 0) return
-  const end = i + q.length
+  const end = i + needle.length
   let si = 0
-  while (si + 1 < nodes.length && starts[si + 1] <= i) si++
+  while (si + 1 < idx.nodes.length && idx.starts[si + 1] <= i) si++
   let ei = si
-  while (ei + 1 < nodes.length && starts[ei + 1] < end) ei++
+  while (ei + 1 < idx.nodes.length && idx.starts[ei + 1] < end) ei++
   const range = document.createRange()
-  range.setStart(nodes[si], Math.max(0, i - starts[si]))
-  range.setEnd(nodes[ei], Math.min(nodes[ei].length, end - starts[ei]))
+  try {
+    range.setStart(idx.nodes[si], Math.max(0, i - idx.starts[si]))
+    range.setEnd(idx.nodes[ei], Math.min(idx.nodes[ei].length, end - idx.starts[ei]))
+  } catch {
+    return
+  }
   paintRects(sheet, [...range.getClientRects()], true)
   range.startContainer.parentElement?.scrollIntoView({ block: 'center' })
 }

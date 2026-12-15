@@ -30,11 +30,15 @@ const copy = (from, to) => {
 }
 copy(path.join(root, 'public', 'app.js'), path.join(out, 'app.js'))
 copy(path.join(root, 'public', 'chem.js'), path.join(out, 'chem.js'))
+copy(path.join(root, 'public', 'plot.js'), path.join(out, 'plot.js')) // app.js / tree.js 静态导入
 copy(path.join(root, 'public', 'theme.js'), path.join(out, 'theme.js'))
 copy(path.join(root, 'public', 'style.css'), path.join(out, 'style.css'))
 copy(path.join(root, 'public', 'vendor'), path.join(out, 'vendor'))
 copy(path.join(root, 'public', 'modules'), path.join(out, 'modules')) // app.js 依赖的前端模块
 copy(path.join(here, 'src'), path.join(out, 'src'))
+copy(path.join(here, 'manifest.webmanifest'), path.join(out, 'manifest.webmanifest'))
+copy(path.join(here, 'sw.js'), path.join(out, 'sw.js'))
+copy(path.join(here, 'icon.svg'), path.join(out, 'icon.svg'))
 
 // PPTX 前端渲染（A 路线）
 const pptxVendor = path.join(out, 'vendor', 'pptx')

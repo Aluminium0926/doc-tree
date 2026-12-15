@@ -1,7 +1,7 @@
 # DocTree（文档树）项目交接文档
 
-> 交接日期：2026-12-15 · 交接版本：**v1.4.10（UI v205）** · 许可/用途：个人/自用工具，公开仓库
-> GitHub：<https://github.com/Aluminium0926/doc-tree>（默认分支 `main` 是旧历史；开发线在 `master`，发布 tag `v171`…`v205`）
+> 交接日期：2026-12-16 · 交接版本：**v1.4.11（UI v206）** · 许可/用途：个人/自用工具，公开仓库
+> GitHub：<https://github.com/Aluminium0926/doc-tree>（默认分支 `main` 是旧历史；开发线在 `master`，发布 tag `v171`…`v206`）
 
 本文写给**接手这个项目的人**：它是什么、现在什么状态、代码怎么读、怎么构建发布、已知坑和待办。读完这份文档 + 仓库根 `README.md`，基本可以独立维护。
 
@@ -22,13 +22,13 @@
 
 ### 2.1 直接用安装包（推荐给使用者）
 
-| 平台 | 文件（GitHub Release 最新：v1.4.10 / tag `v205`） |
+| 平台 | 文件（GitHub Release 最新：v1.4.11 / tag `v206`） |
 |---|---|
-| Windows | `DocTree-v1.4.10-win32-x64.zip`（170.6 MB，解压运行 `DocTree.exe`） |
+| Windows | `DocTree-v1.4.11-win32-x64.zip`（170.6 MB，解压运行 `DocTree.exe`） |
 | macOS arm64 | `DocTree-darwin-arm64.zip` / `.dmg`（CI 构建，未签名） |
 | macOS x64 | `DocTree-darwin-x64.zip` / `.dmg`（CI 构建，未签名） |
-| Android | `DocTree-v1.4.10-android.apk`（versionCode 10410） |
-| Web / PWA | `DocTree-v1.4.10-web.zip`（静态站点，可放任意静态服务器 / GitHub Pages） |
+| Android | `DocTree-v1.4.11-android.apk`（versionCode 10411） |
+| Web / PWA | `DocTree-v1.4.11-web.zip`（静态站点，可放任意静态服务器 / GitHub Pages） |
 
 所有资产都有 `SHA256SUMS.txt`。**Windows/macOS 包未签名**，SmartScreen / 智能应用控制 / 安全软件可能会拦，处理方式见 [`docs/security-smartscreen.md`](docs/security-smartscreen.md)。
 
@@ -57,13 +57,13 @@ npm test                         # 并发 4 条 + API 148 条 + UI 179 条（UI 
 
 | 项 | 值 |
 |---|---|
-| 版本 | `package.json` = 1.4.10；`UI_VERSION` = v205；最新 tag `v205`；最新 Release <https://github.com/Aluminium0926/doc-tree/releases/tag/v205> |
+| 版本 | `package.json` = 1.4.11；`UI_VERSION` = v206；最新 tag `v206`；最新 Release <https://github.com/Aluminium0926/doc-tree/releases/tag/v206> |
 | 工作分支 | `master`（本地 + origin）。**远端默认分支仍是 `main`**，`main` 是无关的旧历史（1.0.0–1.0.12），两者没有共同祖先（见 §12.7） |
-| 测试 | 并发 **4/4**（`scripts/test-tree-write.mjs`）、API **148/148**、UI **179/179**（`npm test`）；CI `test.yml` 全绿 |
-| 安装包（v1.4.10） | Windows 解压 401.4 MB / zip 170.6 MB；Android 7.5 MB；Web 7.5 MB；macOS zip 约 145–149 MB / dmg 约 169–174 MB（MiB） |
+| 测试 | 并发 **4/4**、原 API **148/148**、v204 API **110/110**、模型请求 **49/49**、原 UI **179/179**、v204 UI **66/66**、移动 Web **80/80**（`npm test`，合计 636 项）；CI `test.yml` 全绿 |
+| 安装包（v1.4.11） | Windows 解压 401.5 MB / zip 170.6 MiB；Android 7.6 MiB；Web 7.5 MiB；macOS zip 约 145–149 MB / dmg 约 169–174 MB（MiB） |
 | 本机数据（示例实例） | `%APPDATA%\文档树`：docs 63 篇、trees 36 棵、files 63 个、组 9 个（你的实例数据，不要随代码提交） |
 | 包体优化 | v1.4.5 起做了依赖裁剪（见 §12）；仍可优化点见 §15 |
-| 安装版 | 本机 `%LOCALAPPDATA%\Programs\DocTree` 已更新到 1.4.10 文件（**重启应用生效**；安装目录里的 exe 本身仍是旧版本资源，只有重新解压新 zip 会替换 exe） |
+| 安装版 | 本机 `%LOCALAPPDATA%\Programs\DocTree` 已更新到 1.4.11 文件并重启验证 |
 
 ---
 
@@ -196,7 +196,7 @@ npm test                         # 并发 4 条 + API 148 条 + UI 179 条（UI 
 | `mobile/` | `build.mjs` 打包 `www`；`src/bootstrap.js` 等移动入口；`android/`（WebView 壳 + 清单）；`build-apk.ps1`；`manifest.webmanifest`、`sw.js` |
 | `scripts/` | 测试、打包、版本、图标、exe 补丁、清理历史（`_archive` 可忽略） |
 | `docs/` | 91 份版本说明/设计文档（v15x–v20x + `RELEASE-v1.4.x.md` + `security-smartscreen.md` + 图） |
-| `snapshots/` | 每个发布版本的源码快照（保留最近 v195–v205 + 若干早期的） |
+| `snapshots/` | 每个发布版本的源码快照（保留最近 v195–v206 + 若干早期的） |
 | `data/` | 开发版默认数据（gitignored，含开发用旧 Key，**不要随包分发**） |
 | `release/` | 构建产物（当前版本 zip/apk + `DocTree-win32-x64/` + `SHA256SUMS.txt`） |
 | `.github/workflows/` | `test.yml`（push/PR 跑 API+UI）、`release.yml`（tag `v*`：Windows/macOS/Web 构建 + 挂 Release）、`build-macos.yml`（`mac-*` tag / 手动） |
@@ -276,7 +276,7 @@ npm test                         # 并发 4 条 + API 148 条 + UI 179 条（UI 
 ### 9.1 版本号规则（v1.1.0 起）
 - **功能新增 → minor**（1.2.0、1.3.0、1.4.0…）
 - **修 bug / 样式 / 打包 → patch**（1.4.1、1.4.6…）
-- **UI tag**：每个发布递增 `vNNN`（当前 v205），只代表批次；
+- **UI tag**：每个发布递增 `vNNN`（当前 v206），只代表批次；
 - 版本单一入口：`node scripts/bump-version.mjs 1.4.8 v203`（同时改 package.json、state.js、app.js cache-bust、AndroidManifest versionCode=10408/Name）。
 
 ### 9.2 每次发版 checklist
@@ -351,7 +351,7 @@ docs/RELEASE-v1.4.8.md；git add -A && commit && git tag -f v203 && push master 
 1. **无代码签名**：Windows SmartScreen/智能应用控制会拦（v1.4.7 已修 exe 版本资源+图标，但签名仍缺；见 §14 与 `docs/security-smartscreen.md`）；macOS 包也未签名/未公证（右键打开或 `xattr -dr com.apple.quarantine`）；APK 用 debug keystore（`mobile/debug.keystore`），正式分发需换发布签名；
 2. **`main` vs `master`**：远端默认分支 `main` 是无共同祖先的旧历史（1.0.0–1.0.12）；真正代码在 `master`；GitHub 首页默认显示 `main`。要统一需把默认分支切到 master 或强制覆盖 main（需确认）；README 的安装/发布链接指向 tag；
 3. **密钥**：`config.json` 明文存 Key；repo `data/config.json` 与旧安装包 data 里有旧 Key（见 §7.2），建议轮换；
-4. **Electron exe 元数据**：本地打包已用 `patch-exe.mjs` 写入「文档树 DocTree/1.4.10.0」+ 图标；CI 的 Windows 包也会 patch（dist.ps1 已含步骤），但 CI macOS 应用名仍由 electron-packager 设定；已安装的旧副本 exe 需重新解压新版替换；
+4. **Electron exe 元数据**：本地打包已用 `patch-exe.mjs` 写入「文档树 DocTree/1.4.11.0」+ 图标；CI 的 Windows 包也会 patch（dist.ps1 已含步骤），但 CI macOS 应用名仍由 electron-packager 设定；已安装的旧副本 exe 需重新解压新版替换；
 5. **`public/app.js` 仍约 2500 行**：REFACTOR 未完成（已拆 `modules/{state,ui,search,tree}`）；
 6. **MCP 不支持**：无 MCP server/client（模型工具写死 6 个）；如果要接外部数据源/给别的 agent 用，需要新做；
 7. 页面读图/视觉依赖 `pageImage` 配置；`never` 时纯图页模型仍读不到（会明确提示）；
@@ -449,6 +449,7 @@ docs/RELEASE-v1.4.8.md；git add -A && commit && git tag -f v203 && push master 
 | v203 (1.4.8) | 追问树并发写修复（回答字段合并 / 组共享队列 / 删节点入队）+ 并发回归测试 |
 | v204 (1.4.9) | `text`/空语言块里的裸 SMILES 也能识别（RDKit 校验后才替换） |
 | v205 (1.4.10) | 追问树导出补全：思考过程 / 知识点短标题 / 所有节点页码 / 完整引用 |
+| v206 (1.4.11) | 两轮审查修复：分组/摘要/高亮并发、移动端树事务与页图目标、用量去重、离线缓存作用域、鼠标侧键屏蔽 |
 
 ---
 
@@ -456,7 +457,7 @@ docs/RELEASE-v1.4.8.md；git add -A && commit && git tag -f v203 && push master 
 
 **必读文件**
 - `README.md`（项目介绍、demo 图、已知限制）
-- `docs/RELEASE-v1.4.10.md`（最新发布）
+- `docs/RELEASE-v1.4.11.md`（最新发布）
 - `docs/security-smartscreen.md`（拦截说明）
 - `docs/v195-plot-plan.md` / `docs/v195-plot.md`（函数图设计）
 - `docs/v189-page-image-tool.md`、`docs/v188-arrow-subscript.md` 等（最近功能细节）
@@ -480,8 +481,8 @@ docs/RELEASE-v1.4.8.md；git add -A && commit && git tag -f v203 && push master 
 ```bash
 cd 02-DocTree文档树/doc-tree
 npm test                                   # 期望：并发 4/4、API 148/148、UI 179/179
-node -e "const p=require('./package.json');console.log(p.version)"   # 1.4.10
-powershell -NoProfile -Command '$ra=Join-Path $env:LOCALAPPDATA "Programs\DocTree\resources\app"; (Get-Content (Join-Path $ra "package.json") -Raw | ConvertFrom-Json).version'   # 安装版 1.4.10
+node -e "const p=require('./package.json');console.log(p.version)"   # 1.4.11
+powershell -NoProfile -Command '$ra=Join-Path $env:LOCALAPPDATA "Programs\DocTree\resources\app"; (Get-Content (Join-Path $ra "package.json") -Raw | ConvertFrom-Json).version'   # 安装版 1.4.11
 powershell -NoProfile -Command '(Get-Item "release\DocTree-win32-x64\DocTree.exe").VersionInfo | Select-Object ProductName,FileVersion'
 ```
 

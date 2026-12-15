@@ -1,5 +1,5 @@
-import { enhanceChemBlocks } from './chem.js?v=1.4.10'
-import { enhancePlotBlocks } from './plot.js?v=1.4.10'
+import { enhanceChemBlocks } from './chem.js?v=1.4.11'
+import { enhancePlotBlocks } from './plot.js?v=1.4.11'
 import { $, esc, trunc, formatTokens, usageLine } from './modules/util.js'
 import { renderMarkdown, enhanceCodeBlocks } from './modules/markdown.js'
 import { apiFetch, apiJson, apiStream, uploadFile, fileUrl, exportUrl } from './modules/api.js'
@@ -15,6 +15,20 @@ const VENDOR = new URL('./vendor/', import.meta.url).href
 // search 模块只依赖 gotoPage（函数声明已提升）
 setSearchDeps({ gotoPage })
 setTreeDeps({ resumeNode, currentPage, gotoPage })
+
+// 屏蔽鼠标侧键（X1/X2，button 3/4）的浏览器前进/后退：阅读时误触不应离开当前文档。
+for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'auxclick']) {
+  window.addEventListener(
+    type,
+    (e) => {
+      if (e.button === 3 || e.button === 4) {
+        e.preventDefault()
+        e.stopPropagation()
+      }
+    },
+    { capture: true, passive: false }
+  )
+}
 
 
 let refitTimer = 0
@@ -450,7 +464,9 @@ async function loadState() {
   S.cfg = r.config || {}
   S.serverVersion = r.serverVersion || ''
   if (!S.cfg.hasKey) setStatus('未配置 API Key')
-  const i = Math.max(0, EFFORT_IDS.indexOf(S.cfg.effort))
+  const savedEffort = EFFORT_IDS.indexOf(S.cfg.effort)
+  const i = savedEffort >= 0 ? savedEffort : Math.max(0, EFFORT_IDS.indexOf('high'))
+  S.cfg.effort = EFFORT_IDS[i]
   $('#effort').value = i
   $('#effort-label').textContent = EFFORT_LABELS[i]
   paintRange($('#effort'))
@@ -498,6 +514,7 @@ function docRow(d, inGroup) {
     const j = await r.json().catch(() => ({}))
     await loadState()
     renderLibrary()
+    if (!r.ok) return toast(j.error || '移出失败')
     toast(j.dissolved ? '组只剩 1 份，已自动解散，提问树已保留' : `已把《${d.title}》移出组`)
   })
   el.querySelector('.x')?.addEventListener('click', async (e) => {
@@ -955,6 +972,7 @@ function resetViewer() {
   if (_pv) _pv.style.zoom = ''
   S.doc = null
   S.tree = { nodes: {} }
+  pdfOwner = null
   S.pdf = null
   $('#pages').innerHTML = ''
   $('#doc-title').textContent = '未打开文档'
@@ -964,10 +982,63 @@ function resetViewer() {
 }
 
 let docOpenSeq = 0
+let pdfOwner = null
+
+/* 每个追问树同时最多一个流式任务；任务记来源文档、实际树标识和打开序号，
+ * 事件只在「当前仍打开着同一棵树、且是同一次打开」时改界面。 */
+const activeTreeTasks = new Map()
+const shortLoadingKeys = new Set()
+let taskSeq = 0
+
+function treeKeyFor(docId) {
+  const g = (S.groups || []).find((x) => (x.docIds || []).includes(docId))
+  return g ? `group:${g.id}` : `doc:${docId}`
+}
+
+function currentTreeKey() {
+  return S.doc ? treeKeyFor(S.doc.id) : ''
+}
+
+function activeTaskForCurrentView() {
+  return activeTreeTasks.get(currentTreeKey()) || null
+}
+
+function isTaskCurrentView(task) {
+  return Boolean(task && S.doc && task.treeKey === currentTreeKey() && task.openSeq === docOpenSeq)
+}
+
+function syncTaskButtons() {
+  const task = activeTaskForCurrentView()
+  S.busy = Boolean(task)
+  S.abort = task?.controller || null
+  const send = $('#btn-send')
+  if (send) send.disabled = Boolean(task)
+  const stop = $('#btn-stop')
+  if (stop) stop.hidden = !task
+  if (!task) setStatus('')
+  else if (task.statusText) setStatus(task.statusText)
+}
+
+function setTaskStatus(task, text) {
+  if (!task) return
+  task.statusText = text
+  if (isTaskCurrentView(task)) setStatus(text)
+}
+
+function finishTask(task) {
+  if (!task) return
+  if (activeTreeTasks.get(task.treeKey) === task) activeTreeTasks.delete(task.treeKey)
+  if (S.doc && task.treeKey === currentTreeKey()) syncTaskButtons()
+}
 
 async function openDoc(id) {
   const seq = ++docOpenSeq
-  if (S.doc) saveViewState(S.doc.id)
+  if (S.doc) {
+    const prevId = S.doc.id
+    saveViewState(prevId)
+    // 切走前先把上一份文档待保存的高亮提交掉，快照在编辑时就已冻结。
+    await flushHighlightSave(prevId)
+  }
   beginDocSwitch()
   viewRestoring = true
   setStatus('加载中…')
@@ -981,6 +1052,8 @@ async function openDoc(id) {
     return
   }
   const savedView = S.views[id] || null
+  pdfOwner = null
+  S.pdf = null
   S.doc = r.doc
   S.tree = r.tree || { nodes: {} }
   S.highlights = Array.isArray(S.doc.highlights) ? S.doc.highlights : []
@@ -998,11 +1071,11 @@ async function openDoc(id) {
   renderTree({ preserve: false })
   $('#pages').innerHTML = ''
   updateZoomLabel()
-  setStatus('')
   if (S.doc.kind === 'pdf') await renderPdf(seq)
   else if (S.doc.kind === 'image') await renderImageDoc()
   else renderTextDoc()
   if (seq !== docOpenSeq) return
+  syncTaskButtons()
   updateToolbar()
   if (savedView) restoreViewState(id, savedView, endDocSwitch)
   else requestAnimationFrame(() => requestAnimationFrame(endDocSwitch))
@@ -1107,9 +1180,10 @@ $('#tree')?.addEventListener('scroll', scheduleViewSave, { passive: true })
 
 /* ================= PDF 渲染 ================= */
 async function renderPdf(seq = docOpenSeq) {
+  const docId = S.doc.id
   S.pdfjs ??= await import(VENDOR + 'pdf.min.mjs?v=4.10.38')
   S.pdfjs.GlobalWorkerOptions.workerSrc = VENDOR + 'pdf.worker.wrapper.mjs?v=4.10.38'
-  const src = window.DT_LOCAL ? await window.DTLocal.fileUrl(S.doc.id) : `/api/file/${S.doc.id}`
+  const src = window.DT_LOCAL ? await window.DTLocal.fileUrl(docId) : `/api/file/${docId}`
   const pdf = await S.pdfjs.getDocument({
     url: src,
     cMapUrl: VENDOR + 'cmaps/',
@@ -1122,6 +1196,7 @@ async function renderPdf(seq = docOpenSeq) {
     return
   }
   S.pdf = pdf
+  pdfOwner = { docId, seq, pdf }
 
   const first = await pdf.getPage(1)
   const vp = first.getViewport({ scale: 1 })
@@ -1172,6 +1247,8 @@ async function renderPdf(seq = docOpenSeq) {
       const el = document.createElement('div')
       el.className = 'page'
       el.dataset.page = n
+      el.dataset.docId = S.doc.id
+      el.dataset.openSeq = String(docOpenSeq)
       el.style.width = Math.floor(v.width) + 'px'
       el.style.height = Math.floor(v.height) + 'px'
       el.innerHTML = '<canvas></canvas><div class="textLayer"></div>'
@@ -1605,7 +1682,7 @@ async function sendInstruction(text) {
 
 async function send(forced) {
   if (!S.doc) return toast('先打开一份文档')
-  if (S.busy) return
+  if (activeTreeTasks.has(currentTreeKey())) return
   if (S.instrMode) {
     const text = String(forced ?? $('#q').value).trim()
     if (!text) return toast('先输入一条指令')
@@ -1636,108 +1713,139 @@ async function send(forced) {
 
   const parentId = S.pendingParent || null
   const image = S.pendingShot || undefined
-
-  S.busy = true
-  $('#btn-send').disabled = true
-  $('#btn-stop').hidden = false
-  setStatus('思考中…')
+  const sourceDocId = S.doc.id
+  const treeKey = currentTreeKey()
+  const openSeq = docOpenSeq
   const ac = new AbortController()
-  S.abort = ac
+  const task = {
+    id: ++taskSeq,
+    kind: 'ask',
+    sourceDocId,
+    treeKey,
+    openSeq,
+    nodeId: null,
+    node: null,
+    controller: ac,
+    statusText: '思考中…'
+  }
+  activeTreeTasks.set(treeKey, task)
+  syncTaskButtons()
 
   try {
     const res = await apiFetch('/api/ask', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ docId: S.doc.id, parentId, anchor, question: q, image, web: S.webSearch }),
+      body: JSON.stringify({ docId: sourceDocId, parentId, anchor, question: q, image, web: S.webSearch }),
       signal: ac.signal
     })
     if (!res.ok) {
       const j = await res.json().catch(() => ({}))
       throw new Error(j.error || `请求失败 ${res.status}`)
     }
-    $('#q').value = ''
-    autoGrowComposer()
-    S.pendingAnchor = null
-    S.pendingParent = null
-    S.pendingShot = null
-    updateChip()
-    await consumeStream(res)
+    if (isTaskCurrentView(task)) {
+      $('#q').value = ''
+      autoGrowComposer()
+      S.pendingAnchor = null
+      S.pendingParent = null
+      S.pendingShot = null
+      updateChip()
+    }
+    await consumeStream(res, task)
   } catch (e) {
     if (e && e.name === 'AbortError') {
-      setStatus('已停止')
-      // 服务端要先把 stopped 标记落盘，晚一点再拉一次树
-      setTimeout(refreshCurrentTree, 700)
-    } else {
+      if (isTaskCurrentView(task)) {
+        setTaskStatus(task, '已停止')
+        // 服务端要先把 stopped 标记落盘，晚一点再拉一次树；期间切走则作废。
+        setTimeout(() => {
+          if (isTaskCurrentView(task)) refreshCurrentTree({ docId: sourceDocId, seq: openSeq, treeKey })
+        }, 700)
+      }
+    } else if (isTaskCurrentView(task)) {
       toast(e.message)
-      setStatus('')
     }
   } finally {
-    S.abort = null
-    S.busy = false
-    $('#btn-send').disabled = false
-    $('#btn-stop').hidden = true
+    finishTask(task)
     // 发送完把焦点还给输入框：按钮被 disable 过，焦点已经掉到 body 上了
   }
 }
 
-async function refreshCurrentTree() {
-  if (!S.doc) return
+async function refreshCurrentTree(expected = {}) {
+  const docId = expected.docId || S.doc?.id
+  if (!docId) return
+  const seq = expected.seq ?? docOpenSeq
+  const treeKey = expected.treeKey || treeKeyFor(docId)
   try {
-    const d = await apiFetch('/api/doc/' + S.doc.id).then((r) => r.json())
-    if (d && d.tree) {
-      S.tree = d.tree
-      renderTree()
-    }
+    const d = await apiFetch('/api/doc/' + docId).then((r) => r.json())
+    if (!d || !d.tree) return
+    if (!S.doc || S.doc.id !== docId || docOpenSeq !== seq || currentTreeKey() !== treeKey) return
+    S.tree = d.tree
+    renderTree()
   } catch {}
 }
 
 async function resumeNode(id) {
-  if (!S.doc || S.busy) return
-  S.busy = true
-  $('#btn-send').disabled = true
-  $('#btn-stop').hidden = false
-  setStatus('继续生成…')
+  if (!S.doc || activeTreeTasks.has(currentTreeKey())) return
+  const sourceDocId = S.doc.id
+  const treeKey = currentTreeKey()
+  const openSeq = docOpenSeq
   const ac = new AbortController()
-  S.abort = ac
+  const task = {
+    id: ++taskSeq,
+    kind: 'resume',
+    sourceDocId,
+    treeKey,
+    openSeq,
+    nodeId: id,
+    node: null,
+    controller: ac,
+    statusText: '继续生成…'
+  }
+  activeTreeTasks.set(treeKey, task)
+  syncTaskButtons()
   try {
     const res = await apiFetch('/api/ask/resume', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ docId: S.doc.id, nodeId: id }),
+      body: JSON.stringify({ docId: sourceDocId, nodeId: id }),
       signal: ac.signal
     })
     if (!res.ok) {
       const j = await res.json().catch(() => ({}))
       throw new Error(j.error || `请求失败 ${res.status}`)
     }
-    await consumeStream(res)
+    await consumeStream(res, task)
   } catch (e) {
-    if (e && e.name === 'AbortError') setStatus('已停止')
-    else {
+    if (e && e.name === 'AbortError') {
+      if (isTaskCurrentView(task)) setTaskStatus(task, '已停止')
+    } else if (isTaskCurrentView(task)) {
       toast(e.message)
-      setStatus('')
     }
   } finally {
-    S.abort = null
-    S.busy = false
-    $('#btn-send').disabled = false
-    $('#btn-stop').hidden = true
+    finishTask(task)
   }
 }
 
-async function consumeStream(res) {
-  let node = null
+async function consumeStream(res, task) {
+  let node = task?.node || null
+  const current = () => isTaskCurrentView(task)
 
   const handle = (ev) => {
+    if (!task) return
     if (ev.type === 'meta') {
       node = ev.node
-      const isNew = !S.tree.nodes[node.id]
+      task.node = node
+      task.nodeId = node.id
+      if (!current()) return
+      const prev = S.tree.nodes[node.id]
+      if (prev?._shortLoading) node._shortLoading = true
+      const isNew = !prev
       S.tree.nodes[node.id] = node
       if (isNew) appendNodeEl(node)
       else refreshNodeEl(node)
       scrollTreeEnd()
     } else if (ev.type === 'reasoning' && node) {
       node.reasoning = (node.reasoning || '') + ev.text
+      if (!current()) return
       const card = document.querySelector(`.node[data-id="${node.id}"]`)
       if (card) {
         let th = card.querySelector('.think')
@@ -1751,14 +1859,16 @@ async function consumeStream(res) {
         th.querySelector('summary').textContent = `思考中… ${node.reasoning.length} 字`
         th.querySelector('pre').textContent = node.reasoning
       }
-      setStatus(`思考中… ${node.reasoning.length} 字`)
+      setTaskStatus(task, `思考中… ${node.reasoning.length} 字`)
     } else if (ev.type === 'delta' && node) {
-      node.answer += ev.text
+      node.answer = (node.answer || '') + ev.text
+      if (!current()) return
       const el = document.querySelector(`.node[data-id="${node.id}"] .answer`)
       if (el) el.textContent = node.answer
-      setStatus('生成中…')
+      setTaskStatus(task, '生成中…')
     } else if (ev.type === 'usage' && node) {
       node.usage = ev.usage
+      if (!current()) return
       const card = document.querySelector(`.node[data-id="${node.id}"]`)
       const el = card?.querySelector('.node-usage')
       if (el) {
@@ -1766,7 +1876,7 @@ async function consumeStream(res) {
         el.hidden = !el.textContent
       }
     } else if (ev.type === 'web') {
-      setStatus('正在联网搜索…')
+      setTaskStatus(task, '正在联网搜索…')
     } else if (ev.type === 'tool') {
       const args = ev.args || {}
       const label =
@@ -1777,17 +1887,27 @@ async function consumeStream(res) {
           : ev.name === 'search_docs'
             ? `正在检索「${args.query || ''}」…`
             : '正在查看文档…'
-      setStatus(label)
+      setTaskStatus(task, label)
     } else if (ev.type === 'stopped') {
-      setStatus('已停止')
+      setTaskStatus(task, '已停止')
     } else if (ev.type === 'error') {
-      toast(ev.message)
+      if (current()) toast(ev.message)
     } else if (ev.type === 'done' && ev.node) {
-      S.tree.nodes[ev.node.id] = ev.node
-      refreshNodeEl(ev.node)
-      document.querySelector(`.node[data-id="${ev.node.id}"]`)?.scrollIntoView({ block: 'nearest' })
-      requestShort(ev.node.id)
-      setStatus('')
+      const doneNode = ev.node
+      task.node = doneNode
+      if (current()) {
+        // 流式期间节点被删掉时不能靠 done 事件复活；只更新仍存在的节点。
+        if (S.tree.nodes[doneNode.id]) {
+          S.tree.nodes[doneNode.id] = doneNode
+          refreshNodeEl(doneNode)
+          document.querySelector(`.node[data-id="${doneNode.id}"]`)?.scrollIntoView({ block: 'nearest' })
+        }
+        setTaskStatus(task, '')
+      } else if (S.doc && task.treeKey === currentTreeKey() && task.openSeq !== docOpenSeq) {
+        // A → B → A：旧流的事件不能套在新打开的快照上，重新拉服务端最新树。
+        refreshCurrentTree({ docId: S.doc.id, seq: docOpenSeq, treeKey: task.treeKey })
+      }
+      requestShort(doneNode.id, task.sourceDocId)
     }
   }
 
@@ -1800,23 +1920,57 @@ function scrollTreeEnd() {
 }
 
 /* ================= 页面截图（移动端问图用） ================= */
-window.__dtPageImage = async (pageNo) => {
-  if (!S.doc || S.doc.kind !== 'pdf') return null
+window.__dtPageImage = async (pageNo, docId) => {
+  const targetId = docId || S.doc?.id
+  if (!targetId) return null
   const n = Math.max(1, Number(pageNo) || 1)
-  const existing = document.querySelector(`.page[data-page="${n}"] canvas`)
-  if (existing && existing.width >= 900 && existing.closest('.page')?.dataset.drawn === '1') return existing.toDataURL('image/png')
-  if (!S.pdf) return null
+  const startSeq = docOpenSeq
+  const targetIsCurrent = S.doc?.id === targetId
+  const ownCanvas = () => {
+    if (S.doc?.id !== targetId || docOpenSeq !== startSeq) return null
+    const pageEl = document.querySelector(`.page[data-page="${n}"]`)
+    const canvas = pageEl?.querySelector('canvas')
+    if (!canvas || canvas.width < 900 || pageEl.dataset.drawn !== '1') return null
+    if (pageEl.dataset.docId !== targetId || pageEl.dataset.openSeq !== String(startSeq)) return null
+    return canvas
+  }
   try {
-    const page = await S.pdf.getPage(n)
-    const vp = page.getViewport({ scale: 1.3, rotation: (page.rotate + rotationNow()) % 360 })
-    const c = document.createElement('canvas')
-    c.width = Math.ceil(vp.width)
-    c.height = Math.ceil(vp.height)
-    const ctx = c.getContext('2d')
-    ctx.fillStyle = '#fff'
-    ctx.fillRect(0, 0, c.width, c.height)
-    await page.render({ canvasContext: ctx, viewport: vp }).promise
-    return c.toDataURL('image/png')
+    // 当前视图的画布只有在文档 ID、页码和打开序号全部吻合时才能复用。
+    const canvas = ownCanvas()
+    if (canvas) return canvas.toDataURL('image/png')
+
+    const pdfjs = (S.pdfjs ??= await import(VENDOR + 'pdf.min.mjs?v=4.10.38'))
+    pdfjs.GlobalWorkerOptions.workerSrc = VENDOR + 'pdf.worker.wrapper.mjs?v=4.10.38'
+    // 只复用仍属于目标文档、且没有换过打开版本的 PDF 实例；否则从目标文档自己的文件加载。
+    let pdf = null
+    let loadedHere = false
+    if (targetIsCurrent && docOpenSeq === startSeq && pdfOwner?.docId === targetId &&
+        pdfOwner.seq === startSeq && pdfOwner.pdf === S.pdf) {
+      pdf = S.pdf
+    } else {
+      const src = window.DT_LOCAL && window.DTLocal?.fileUrl ? await window.DTLocal.fileUrl(targetId) : `/api/file/${targetId}`
+      pdf = await pdfjs.getDocument({ url: src, cMapUrl: VENDOR + 'cmaps/', cMapPacked: true }).promise
+      loadedHere = true
+    }
+    try {
+      const again = ownCanvas()
+      if (again) return again.toDataURL('image/png')
+      const page = await pdf.getPage(n)
+      const vp = page.getViewport({
+        scale: 1.3,
+        rotation: (page.rotate + (targetIsCurrent && docOpenSeq === startSeq ? rotationNow() : 0)) % 360
+      })
+      const c = document.createElement('canvas')
+      c.width = Math.ceil(vp.width)
+      c.height = Math.ceil(vp.height)
+      const ctx = c.getContext('2d')
+      ctx.fillStyle = '#fff'
+      ctx.fillRect(0, 0, c.width, c.height)
+      await page.render({ canvasContext: ctx, viewport: vp }).promise
+      return c.toDataURL('image/png')
+    } finally {
+      if (loadedHere) await pdf.destroy().catch(() => {})
+    }
   } catch {
     return null
   }
@@ -2251,18 +2405,85 @@ function renderHighlights() {
   }
 }
 
-function saveHighlights() {
-  clearTimeout(S.hlSaveTimer)
-  S.hlSaveTimer = setTimeout(async () => {
-    if (!S.doc) return
-    try {
-      await apiFetch('/api/highlights', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ docId: S.doc.id, highlights: S.highlights })
-      })
-    } catch {}
+// 高亮保存：按文档分别防抖，并在编辑发生时冻结 docId + 深拷贝。
+// 这样 A 的高亮不会因为 400ms 内切到 B 而被写成 B 的空列表；失败时保留 dirty 并自动重试。
+const hlSaveState = new Map()
+
+function hlSnapshot(list) {
+  try {
+    return structuredClone(list || [])
+  } catch {
+    return JSON.parse(JSON.stringify(list || []))
+  }
+}
+
+function queueHighlightSave(docId, list) {
+  if (!docId) return
+  let st = hlSaveState.get(docId)
+  if (!st) {
+    st = { timer: 0, chain: Promise.resolve(), dirty: false, highlights: [], version: 0, retry: 0 }
+    hlSaveState.set(docId, st)
+  }
+  clearTimeout(st.timer)
+  st.highlights = hlSnapshot(list)
+  st.dirty = true
+  st.version++
+  st.retry = 0
+  st.timer = setTimeout(() => {
+    st.timer = 0
+    flushHighlightSave(docId)
   }, 400)
+}
+
+function flushHighlightSave(docId) {
+  const st = hlSaveState.get(docId)
+  if (!st) return Promise.resolve()
+  if (st.timer) {
+    clearTimeout(st.timer)
+    st.timer = 0
+  }
+  if (!st.dirty) return st.chain
+  // 同一文档的请求串行；旧响应不能覆盖后续修改。
+  const run = st.chain
+    .catch(() => {})
+    .then(async () => {
+      if (!st.dirty) return
+      const snapshot = hlSnapshot(st.highlights)
+      const version = st.version
+      st.dirty = false
+      try {
+        const r = await apiFetch('/api/highlights', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ docId, highlights: snapshot })
+        })
+        if (!r.ok) throw new Error('高亮保存失败 ' + r.status)
+        st.retry = 0
+      } catch (e) {
+        console.warn('[highlights] save failed:', e?.message || e)
+        if (st.version === version) {
+          st.dirty = true
+          st.retry++
+          if (st.retry <= 2) {
+            clearTimeout(st.timer)
+            st.timer = setTimeout(() => {
+              st.timer = 0
+              flushHighlightSave(docId)
+            }, 800 * st.retry)
+            toast('高亮保存失败，正在重试')
+          } else {
+            toast('高亮保存失败，请稍后再试')
+          }
+        }
+      }
+    })
+  st.chain = run.catch(() => {})
+  return st.chain
+}
+
+function saveHighlights() {
+  if (!S.doc) return
+  queueHighlightSave(S.doc.id, S.highlights)
 }
 
 function addHighlight(anchor) {
@@ -2306,13 +2527,19 @@ function updateTreeBlock(nodeId, text) {
   if (el && text) el.textContent = text
 }
 
-// 让模型给这个节点起个短标题（单独一次调用，不进对话）；失败就静默
-async function requestShort(nodeId) {
-  const docId = S.doc?.id
-  const node = S.tree.nodes?.[nodeId]
+// 让模型给这个节点起个短标题（单独一次调用，不进对话）；失败就静默。
+// sourceDocId 必须来自发起任务的那份文档，不能读切换后的 S.doc。
+async function requestShort(nodeId, sourceDocId) {
+  const docId = sourceDocId || S.doc?.id
+  if (!docId || !nodeId) return
+  const treeKey = treeKeyFor(docId)
+  const linked = S.doc && currentTreeKey() === treeKey ? S.tree.nodes?.[nodeId] : null
   // shortV 是标题版本：旧版本（更笼统的）要重新生成
-  if (!docId || !node || (node.short && node.shortV === 2) || node._shortLoading) return
-  node._shortLoading = true
+  if (linked && linked.short && linked.shortV === 2) return
+  const lockKey = `${treeKey}:${nodeId}`
+  if (shortLoadingKeys.has(lockKey)) return
+  shortLoadingKeys.add(lockKey)
+  if (linked) linked._shortLoading = true
   try {
     const r = await apiFetch('/api/node/shorten', {
       method: 'POST',
@@ -2322,13 +2549,20 @@ async function requestShort(nodeId) {
     if (r.ok) {
       const j = await r.json()
       if (j.short) {
-        node.short = j.short
-        node.shortV = 2
-        updateTreeBlock(nodeId, j.short)
+        // 请求期间可能已经切到别的文档：只更新仍属于同一棵树且仍存在的节点。
+        const node = S.doc && currentTreeKey() === treeKey ? S.tree.nodes?.[nodeId] : null
+        if (node) {
+          node.short = j.short
+          node.shortV = 2
+          updateTreeBlock(nodeId, j.short)
+        }
       }
     }
   } catch {}
-  node._shortLoading = false
+  shortLoadingKeys.delete(lockKey)
+  const current = S.doc && currentTreeKey() === treeKey ? S.tree.nodes?.[nodeId] : null
+  if (current) current._shortLoading = false
+  else if (linked) linked._shortLoading = false
 }
 
 // 打开树视图时，给还没有小标题的节点补上（限并发 3，避免一次刷爆）
