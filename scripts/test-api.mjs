@@ -601,6 +601,34 @@ console.log('\n=== 10. 模型能看到提问历史 ===')
   ok('当前问题不重复列进历史', !/总结我提问过的所有内容并梳理框架/.test(hist.slice(0, 2000)), hist.slice(0, 120))
 }
 
+console.log('\n=== 11. 追问树导出包含完整信息 ===')
+{
+  const imp = await fetch(`${BASE}/api/import`, {
+    method: 'POST',
+    headers: { ...CLIENT, 'x-filename': encodeURIComponent('导出.txt') },
+    body: Buffer.from('导出测试文档，第一页内容。')
+  })
+  const edoc = (await imp.json()).doc
+  ok('导出测试文档导入', Boolean(edoc?.id))
+  const a1 = await sse('/api/ask', { docId: edoc.id, question: '[[longthink]] 长思考导出', anchor: { kind: 'doc', page: 1, quote: '' } })
+  const n1 = a1.events.find((e) => e.type === 'done')?.node
+  eq('长思考提问成功', a1.status, 200)
+  const shortReq = await post('/api/node/shorten', { docId: edoc.id, nodeId: n1.id })
+  eq('生成短标题 200', shortReq.status, 200)
+
+  const longQuote = '这是一段被选中的原文，它明显超过了八十个字符，用来验证导出时不会被截断。'.repeat(3)
+  await sse('/api/ask', { docId: edoc.id, question: '长引用导出测试', anchor: { kind: 'selection', page: 1, quote: longQuote } })
+
+  const exp = await get(`/api/export/${edoc.id}`)
+  eq('导出 200', exp.status, 200)
+  ok('导出包含思考过程', exp.text.includes('**思考过程**') && exp.text.includes('思思思思思'), 'no reasoning')
+  ok('导出包含知识点短标题', exp.text.includes('**知识点**'), 'no short')
+  ok('导出包含答案', exp.text.includes('**答**') && exp.text.includes('答案。'), 'no answer')
+  ok('导出包含页码', exp.text.includes('第 1 页'), 'no page')
+  ok('引用原文不被截断', exp.text.includes(longQuote), 'quote truncated')
+  ok('导出按层级缩进', /  - \*\*问\*\*/.test(exp.text), 'no indentation')
+}
+
 /* ---------------- 收尾 ---------------- */
 mock.close()
 console.log('\n================ API 结果 ================')
