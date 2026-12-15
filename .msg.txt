@@ -1,1 +1,0 @@
-fix(v1.4.9): text/空语言块里的裸 SMILES 也能识别（RDKit 校验后才替换）
