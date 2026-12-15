@@ -1193,6 +1193,38 @@ console.log('\n=== 4.5c 无语言标记的化学块也能识别 ===')
   ok('python 块不会被误判', r.pythonKept === true, JSON.stringify(r))
 }
 
+console.log('\n=== 4.5d 裸 SMILES 写在 text 块里也能识别 ===')
+{
+  const r = await page.evaluate(async () => {
+    const mod = await import('/chem.js?v=bare')
+    const host = document.createElement('div')
+    host.id = 'chem-bare'
+    host.innerHTML =
+      '<pre><code class="language-text">[NH3+]CC(=O)O</code></pre>' +
+      '<pre><code class="language-text">CCO</code></pre>' +
+      '<pre><code class="language-text">hello world</code></pre>' +
+      '<pre><code class="language-text">(a)</code></pre>'
+    document.body.appendChild(host)
+    mod.enhanceChemBlocks(host)
+    const start = Date.now()
+    while (Date.now() - start < 12000) {
+      await new Promise((res) => setTimeout(res, 300))
+      const figs = host.querySelectorAll('.chem-figure')
+      if (figs.length >= 2 && [...figs].every((f) => f.dataset.state && f.dataset.state !== 'rendering')) break
+    }
+    const figs = [...host.querySelectorAll('.chem-figure')]
+    return {
+      figs: figs.length,
+      states: figs.map((f) => f.dataset.state),
+      parts: figs.map((f) => f.querySelectorAll('svg').length),
+      keptCode: host.querySelectorAll('pre').length,
+      keptTexts: [...host.querySelectorAll('pre code')].map((c) => c.textContent)
+    }
+  })
+  ok('text 块里的 [NH3+]CC(=O)O 和 CCO 都被识别成结构图', r.figs === 2 && r.parts.every((n) => n >= 1), JSON.stringify(r))
+  ok('普通文本和 (a) 仍保留代码块', r.keptCode === 2 && r.keptTexts.some((t) => t.includes('hello world')) && r.keptTexts.some((t) => t.includes('(a)')), JSON.stringify(r))
+}
+
 console.log('\n=== 4.6 单分子朝向 / 空间利用率 ===')
 {
   // 甲基橙：线性分子，理想是“氮氮双键水平”，横向占满卡片

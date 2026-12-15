@@ -852,18 +852,42 @@ async function draw(fig, kind, info) {
 function sniffChemKind(raw) {
   const s = String(raw || '').trim()
   if (!s || s.length > 2000) return ''
-  if (!/^(label|reaction|smiles|fischer|conditions|reagents|top|bottom|rows|wedges|style)\s*:/im.test(s)) return ''
+  const hasField = /^(label|reaction|smiles|fischer|conditions|reagents|top|bottom|rows|wedges|style)\s*:/im.test(s)
+  if (!hasField) {
+    // 单行裸 SMILES（模型有时写成 ```text 或空语言）：先看形态，后面还要 RDKit 校验才会替换
+    const one = s.split(/\n/).map((l) => l.trim()).filter(Boolean)
+    if (one.length !== 1) return ''
+    const x = one[0]
+    if (x.length < 2 || /\s/.test(x)) return ''
+    if (!/^[A-Za-z0-9@+\-\[\]()=#$:\/\\%.]+$/.test(x)) return ''
+    if (/^[A-Za-z]+$/.test(x) && x.length < 3) return '' // 防止把 "C"/"O"/"Cl" 这种单字母/短词当成分子
+    if (looksLikeSmiles(x)) return 'smiles'
+    return ''
+  }
   if (/^reaction\s*:/im.test(s) && s.includes('>>')) return 'reaction'
   if (/^fischer\s*:/im.test(s)) return 'fischer'
   if (/^smiles\s*:/im.test(s)) return 'smiles'
   if (/^rows\s*:/im.test(s)) return 'fischer'
-  // 单行 SMILES（不带任何字段）
-  const one = s.split(/\n/).filter((l) => l.trim() && !/^(label|conditions|reagents|style)\s*:/i.test(l))
-  if (one.length === 1 && /^[A-Za-z0-9@+\-\[\]()=#$:\/\\%]+$/.test(one[0]) && /[A-Za-z]/.test(one[0])) return 'smiles'
   return ''
 }
 
-export function enhanceChemBlocks(root) {
+// 对"猜出来的"裸 SMILES 做一次 RDKit 试解析：解析不了就保留原代码块，避免把普通文本变成报错图
+async function canParseSmiles(raw) {
+  try {
+    const probe = parseBlock('smiles', raw)
+    const src = normalizeSmiles(probe.source || '')
+    if (!src) return false
+    const rdkit = await getRDKit()
+    const mol = rdkit.get_mol(src)
+    if (!mol) return false
+    try { mol.delete() } catch {}
+    return true
+  } catch {
+    return false
+  }
+}
+
+export async function enhanceChemBlocks(root) {
   if (!root || root.classList?.contains('streaming')) return
   const pres = [...root.querySelectorAll('pre')].filter((p) => p.querySelector('code'))
   for (const pre of pres) {
@@ -873,8 +897,11 @@ export function enhanceChemBlocks(root) {
     if (!raw.trim()) continue
     if (lang !== 'smiles' && lang !== 'reaction' && lang !== 'fischer') {
       if (!['', 'text', 'plaintext', 'txt'].includes(lang)) continue
-      lang = sniffChemKind(raw)
-      if (!lang) continue
+      const sniffed = sniffChemKind(raw)
+      if (!sniffed) continue
+      // 没写字段的裸 SMILES 是猜的，必须 RDKit 能解析才替换；否则保留代码块
+      if (!/^(label|reaction|smiles|fischer|conditions|reagents|top|bottom|rows|wedges|style)\s*:/im.test(raw) && !(await canParseSmiles(raw))) continue
+      lang = sniffed
     }
     // 只有 label:/conditions:、没有 SMILES 的空块：保留原代码块，
     // 不要交给 RDKit（否则会渲染出一个空分子，报“结构图为空”——v147 用户报过）
