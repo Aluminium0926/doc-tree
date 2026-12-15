@@ -158,16 +158,6 @@ const docE = await importText('E.txt', 'E 文档：续写测试。')
 const docG = await importText('G.txt', 'G 文档：短标题迟到返回。')
 const searchText = 'abc second abc\n\n**abc** 第三处\n\n中文 ABC abc\n\nAlpha alpha\n\n第一行  \n第二行'
 const docSearch = await importText('search.md', searchText)
-const pdfPath = path.join(ROOT, 'scripts', 'font-test.pdf')
-let docPdf = null
-if (await fsp.stat(pdfPath).then(() => true).catch(() => false)) {
-  const r = await fetch(`${BASE}/api/import`, {
-    method: 'POST',
-    headers: { ...CLIENT, 'x-filename': 'font-test.pdf', 'content-type': 'application/pdf' },
-    body: await fsp.readFile(pdfPath)
-  })
-  docPdf = (await r.json()).doc?.id || null
-}
 async function makePdfDoc(name, text) {
   const pdf = await PDFDocument.create()
   const page = pdf.addPage([360, 180])
@@ -181,6 +171,7 @@ async function makePdfDoc(name, text) {
   })
   return (await r.json()).doc?.id || null
 }
+const docPdf = await makePdfDoc('pdf-search.pdf', 'Cancer PDF search fixture')
 const docPdf2 = await makePdfDoc('highlight-b.pdf', 'Second PDF highlight')
 const docPdf3 = await makePdfDoc('highlight-c.pdf', 'Third PDF highlight')
 const docPdf4 = await makePdfDoc('highlight-d.pdf', 'Fourth PDF highlight')
