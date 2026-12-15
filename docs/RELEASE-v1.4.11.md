@@ -10,7 +10,7 @@
 | Windows | `DocTree-v1.4.11-win32-x64.zip`（解压运行 `DocTree.exe`） |
 | Android | `DocTree-v1.4.11-android.apk`（versionCode 10411） |
 | 浏览器 / PWA | `DocTree-v1.4.11-web.zip` |
-| macOS（arm64 / x64） | `DocTree-darwin-*.zip` / `.dmg`（CI 构建，未签名） |
+| macOS（arm64 / x64） | `DocTree-darwin-*.zip`（交叉构建，未签名；本次未生成 dmg） |
 
 ## 数据与并发
 

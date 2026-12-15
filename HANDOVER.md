@@ -25,8 +25,8 @@
 | 平台 | 文件（GitHub Release 最新：v1.4.11 / tag `v206`） |
 |---|---|
 | Windows | `DocTree-v1.4.11-win32-x64.zip`（170.6 MB，解压运行 `DocTree.exe`） |
-| macOS arm64 | `DocTree-darwin-arm64.zip` / `.dmg`（CI 构建，未签名） |
-| macOS x64 | `DocTree-darwin-x64.zip` / `.dmg`（CI 构建，未签名） |
+| macOS arm64 | `DocTree-darwin-arm64.zip`（交叉构建，未签名；本次未生成 dmg） |
+| macOS x64 | `DocTree-darwin-x64.zip`（交叉构建，未签名；本次未生成 dmg） |
 | Android | `DocTree-v1.4.11-android.apk`（versionCode 10411） |
 | Web / PWA | `DocTree-v1.4.11-web.zip`（静态站点，可放任意静态服务器 / GitHub Pages） |
 
