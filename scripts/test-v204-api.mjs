@@ -861,6 +861,76 @@ try {
   ok('12 异常：' + (e?.message || e), false, e?.stack)
 }
 
+// v207：检索歧义、配置回退与知识库任务生命周期。
+{
+  const docs = ['化学笔记', '化学', 'Chapter 10', 'Chapter 1'].map((title, i) =>
+    ({ id: 'e0000' + i, title, pages: [{no: 1, text: 'source-' + i}] }))
+  const read = doc => execTool(docs, docs[0].id, 'read_page', {doc, page: 1})
+  ok('完整标题优先于子串', read('化学').includes('source-1') && read('chapter 1').includes('source-3'))
+  ok('唯一关键词和 ID 均可定位', read('笔记').includes('source-0') && read('e00002').includes('source-2'))
+  ok('歧义和未命中都不能读取默认文档', ['Chapter', 'missing'].every(doc =>
+    ['read_page','read_pages','search_docs'].every(tool =>
+      execTool(docs, docs[0].id, tool, {doc, page:1, from:1, query:'source'}).includes('list_docs'))))
+  docs.push({...docs[1], id:'e00005'})
+  ok('重名必须消歧', read('化学').includes('list_docs') && read('e00001').includes('source-1'))
+}
+
+{
+  const real = globalThis.fetch
+  const { setConfig } = await import('../lib/routes/state.mjs')
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  const calls = []
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  const until = async fn => {
+    for (let i=0;i<200;i++) {
+      if (fn()) return true
+      await new Promise(r => setTimeout(r,10))
+    }
+    return false
+  }
+  try {
+    await writeFile(join(DATA, 'config.json'), JSON.stringify({model:'primary',apiKey:'mock', baseUrl:'http://127.0.0.1:1',apiFormat:'openai'}))
+    globalThis.fetch = async (_, opts) => {
+      calls.push(JSON.parse(opts.body).model)
+      if (calls.length === 4) await gate
+      return Response.json({choices:[{message:{content:'短文本'}}]})
+    }
+    const r = await invoke(importDoc, {raw:png,headers:{'x-filename':'short-ocr.png','content-type':'image/png'}})
+    const short = r.json.doc.id
+    ok('未配置视觉模型时实际使用主模型', calls[0] === 'primary')
+    await invoke(setConfig,{body:{visionModel:'custom'}})
+    await llm.ocrImage('data:image/png;base64,'+png.toString('base64'))
+    await invoke(setConfig,{body:{visionModel:''}})
+    await llm.ocrImage('data:image/png;base64,'+png.toString('base64'))
+    ok('可覆盖或清空视觉模型', calls[1]==='custom' && calls[2]==='primary')
+    const [a,b,c,d,e] = ['fc0001','fc0002','fc0003','fc0004','fc0005']
+    for(const id of [a,b]) await saveDoc(id,id)
+    for(const id of [c,d,e]) {
+      await saveDoc(id,id,{kind:'image',ext:'.png',pages:[{no:1,text:''}]})
+      await store.saveFile(id,'.png',png)
+    }
+    await store.setKnowledge(a,[short,c,d,e])
+    await store.setKnowledge(b,[e])
+    await invoke(setConfig,{body:{knowledgeOcr:false}})
+    const pending = ids => getOcrStatus().some(t => ids.includes(t.docId) && ['running','queued'].includes(t.status))
+    await ensureKnowledgeOcr([c,d,e])
+    ok('关闭自动 OCR 不排队', !pending([c,d,e]))
+    await invoke(setConfig,{body:{knowledgeOcr:true}})
+    await ensureKnowledgeOcr([short,c,d,e])
+    ok('已识别短图片跳过，首个扫描任务开始', await until(()=>calls.length===4) && !pending([short]))
+    await store.clearKnowledge(a)
+    release()
+    const finished = await until(()=>!pending([c,d,e]))
+    ok('取消后丢弃在途结果，跳过未开始的来源',finished && calls.length===5 &&
+      !(await store.getDoc(c)).pages[0].ocr && !(await store.getDoc(d)).pages[0].ocr)
+    ok('仍被其他目标引用的来源继续识别',(await store.getDoc(e)).pages[0].text==='短文本')
+  } finally {
+    release()
+    globalThis.fetch=real
+  }
+}
+
 await rm(DATA, { recursive: true, force: true }).catch(() => {})
 console.log(`\n=== v204 API/存储测试结果 ===\n通过 ${pass} 项，失败 ${fails.length} 项`)
 if (fails.length) {

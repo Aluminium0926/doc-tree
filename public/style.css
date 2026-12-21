@@ -984,6 +984,10 @@ select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-s
 .doc-group .g-count { font-style: normal; font-size: 10.5px; color: var(--dim); }
 .doc-group .g-x { border: 0; background: none; color: var(--dim-2); font-size: 11px; padding: 1px 4px; border-radius: 5px; }
 .doc-group .g-x:hover { color: var(--warn); background: var(--panel-3); }
+.kb-refs { margin: 0 0 5px 24px; color: var(--dim); font-size: 12px; }
+.kb-refs summary { padding: 4px; cursor: pointer; }
+.kb-refs summary:hover { color: var(--accent-deep); }
+.kb-refs button.ghost { display: block; width: calc(100% - 12px); margin-left: 12px; text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: inherit; }
 .doc-item.in-group { margin-left: 22px; }
 .doc-check {
   width: 13px; height: 13px; border-radius: 4px; border: 1px solid var(--line-3);

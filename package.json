@@ -1,7 +1,7 @@
 {
   "name": "doc-tree",
   "productName": "文档树",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "private": true,
   "description": "本地文档阅读器 + 锚定原文的追问树",
   "type": "module",
@@ -11,7 +11,7 @@
     "app": "electron .",
     "mock": "node scripts/mock-llm.mjs",
     "test": "npm run test:api && npm run test:ui && npm run test:mobile",
-    "test:api": "node --test scripts/test-tree-write.mjs && node scripts/test-api.mjs && node scripts/test-v204-api.mjs && node scripts/test-v204-model.mjs",
+    "test:api": "node --test scripts/test-tree-write.mjs scripts/test-kb-retrieval.mjs && node scripts/test-api.mjs && node scripts/test-v204-api.mjs && node scripts/test-v204-model.mjs",
     "test:ui": "node scripts/test-ui.mjs && node scripts/test-ui-v204.mjs",
     "test:mobile": "node scripts/test-mobile.mjs",
     "e2e": "node scripts/e2e.mjs",

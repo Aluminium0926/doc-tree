@@ -793,7 +793,12 @@ try {
   const hostKnowledge = await page.evaluate(async (hostId) => (await import('/modules/state.js')).S.docs.find((d) => d.id === hostId)?.knowledge || [], kbHost)
   ok('勾选后知识库写入目标文档', hostKnowledge.length === 2 && hostKnowledge.includes(kb1) && hostKnowledge.includes(kb2), JSON.stringify(hostKnowledge))
   ok('徽标放在指令旁边显示“知识库 2”', afterSet.meta.includes('指令 1') && afterSet.meta.includes('知识库 2') && afterSet.order.join(',') === 'meta-instr,meta-kb', JSON.stringify(afterSet))
-  ok('知识库来源文档从普通文档列表隐藏', !(await page.$(`.doc-item[data-id="${kb1}"]`)) && !(await page.$(`.doc-item[data-id="${kb2}"]`)))
+  ok('来源仍在文档库', Boolean(await page.$(`.doc-item[data-id="${kb1}"]`)) && Boolean(await page.$(`.doc-item[data-id="${kb2}"]`)))
+  const refs = `.kb-refs[data-target="${kbHost}"]`
+  ok('引用列表默认折叠', await page.$eval(refs, el => !el.open))
+  await page.click(refs + ' summary')
+  ok('只展开一层且原文档仍在', await page.$eval(refs, el => el.open && el.querySelectorAll('button').length === 2 && !el.querySelector('details')))
+  await page.click(refs + ' summary')
 
   // 单击徽标查看，再从“修改知识库”补选
   await page.click('#doc-meta .meta-kb')
@@ -831,7 +836,7 @@ try {
     return Array.isArray(host?.knowledge) && host.knowledge.length === 2 && document.querySelector('#doc-meta')?.textContent.includes('知识库 2')
   }, kbHost), 8000)
   ok('弹层移出后来源数减少', (await page.$eval('#doc-meta', (el) => el.textContent)).includes('知识库 2'))
-  ok('不再被引用的来源恢复显示在文档库', Boolean(await page.$(`.doc-item[data-id="${kb3}"]`)))
+  ok('解除引用后仍保留原文档', Boolean(await page.$(`.doc-item[data-id="${kb3}"]`)))
 
   // 右键组标题为整组选择知识库
   await page.evaluate((gid) => {
@@ -909,6 +914,14 @@ try {
     }
   }, { gid: targetGroup.json.group.id, ids: [kb4, kb5] })
   ok('清空组知识库后组内成员同步为空', !(await page.$eval('#doc-meta', (el) => el.textContent)).includes('知识库'), JSON.stringify(clearState))
+  await postJson('/api/knowledge/set', {docId: kb1, docIds: [kbHost]})
+  await page.reload({waitUntil:'load'})
+  await page.waitForSelector(refs)
+  ok('相互引用双方仍可见', await page.evaluate(ids => ids.every(id =>
+    document.querySelector(`.doc-item[data-id="${id}"]`) && document.querySelector(`.kb-refs[data-target="${id}"]:not([open])`)), [kbHost,kb1]))
+  await page.click(refs + ' summary')
+  await page.click(refs + ' button')
+  ok('点击引用打开来源', await waitFor(() => page.evaluate(async ids => ids.includes((await import('/modules/state.js')).S.doc?.id), [kb1,kb2])))
 } catch (e) {
   ok('11 异常：' + (e?.message || e), false, e?.stack)
 }

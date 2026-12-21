@@ -1,5 +1,5 @@
-import { enhanceChemBlocks } from './chem.js?v=1.5.0'
-import { enhancePlotBlocks } from './plot.js?v=1.5.0'
+import { enhanceChemBlocks } from './chem.js?v=1.5.1'
+import { enhancePlotBlocks } from './plot.js?v=1.5.1'
 import { $, esc, trunc, formatTokens, usageLine } from './modules/util.js'
 import { renderMarkdown, enhanceCodeBlocks } from './modules/markdown.js'
 import { apiFetch, apiJson, apiStream, uploadFile, fileUrl, exportUrl } from './modules/api.js'
@@ -534,18 +534,51 @@ function docRow(d, inGroup) {
   return el
 }
 
+const expandedKb = new Set()
 function renderLibrary() {
   const box = $('#doc-list')
   box.innerHTML = ''
-  // 作为任意文档/组“知识库来源”的文档，平时从文档库隐藏，只通过知识库徽标查看/修改。
-  const sourceSet = new Set((S.docs || []).flatMap((d) => (Array.isArray(d.knowledge) ? d.knowledge : [])))
-  const visible = S.docs.filter((d) => !d.hidden && !sourceSet.has(d.id))
-  const hidden = S.docs.filter((d) => d.hidden && !sourceSet.has(d.id))
+  const visible = S.docs.filter(d => !d.hidden)
+  const hidden = S.docs.filter(d => d.hidden)
   if (!visible.length && !hidden.length) {
-    box.innerHTML = sourceSet.size
-      ? `<div class="tree-empty">知识库来源文档已隐藏（${sourceSet.size} 份）</div>`
-      : '<div class="tree-empty">还没有文档</div>'
+    box.innerHTML = '<div class="tree-empty">还没有文档</div>'
     return
+  }
+  const byId = new Map(S.docs.map(d => [d.id, d]))
+  function appendSources(key, ids) {
+    if (S.selecting || S.mergeFrom) return
+    const members = new Set(ids)
+    const sources = new Set()
+    for (const id of ids) {
+      for (const source of byId.get(id)?.knowledge || []) {
+        if (!members.has(source) && byId.has(source)) sources.add(source)
+      }
+    }
+    if (!sources.size) {
+      expandedKb.delete(key)
+      return
+    }
+    const list = document.createElement('details')
+    list.className = 'kb-refs'
+    list.dataset.target = key
+    list.open = expandedKb.has(key)
+    const summary = document.createElement('summary')
+    summary.textContent = '知识库 (' + sources.size + ')'
+    list.append(summary)
+    list.addEventListener('toggle', () => {
+      if (!list.isConnected) return
+      if (list.open) expandedKb.add(key)
+      else expandedKb.delete(key)
+    })
+    // 引用只显示一层，互相引用也不会递归。
+    for (const id of sources) {
+      const button = document.createElement('button')
+      button.className = 'ghost'
+      button.textContent = button.title = byId.get(id).title
+      button.addEventListener('click', () => openDoc(id))
+      list.append(button)
+    }
+    box.append(list)
   }
   const groups = S.groups || []
 
@@ -632,10 +665,16 @@ function renderLibrary() {
       await dissolveGroupUI(g)
     })
     box.appendChild(row)
-    if (open) for (const d of members) box.appendChild(docRow(d, true))
+    if (open) {
+      appendSources('group:' + g.id, g.docIds)
+      for (const d of members) box.appendChild(docRow(d, true))
+    }
   }
 
-  for (const d of rootDocs) box.appendChild(docRow(d, false))
+  for (const d of rootDocs) {
+    box.appendChild(docRow(d, false))
+    appendSources(d.id, [d.id])
+  }
 
   if (hidden.length) {
     const collapsed = localStorage.getItem('dt:archCollapsed') === '1'
@@ -1116,7 +1155,7 @@ function openKbPop() {
     })
     const del = document.createElement('button')
     del.className = 'kb-del'
-    del.title = '移出知识库，恢复到文档列表'
+    del.title = '解除引用，保留原文档'
     del.textContent = '✕'
     del.addEventListener('click', async (e) => {
       e.stopPropagation()
@@ -2561,6 +2600,7 @@ function syncAnthropicNote() {
 function openSettings() {
   $('#cfg-base').value = S.cfg?.baseUrl || ''
   $('#cfg-model').value = S.cfg?.model || ''
+  $('#cfg-kb-ocr').checked = S.cfg?.knowledgeOcr !== false
   $('#cfg-vision').value = S.cfg?.visionModel || ''
   $('#cfg-vision-base').value = S.cfg?.visionBaseUrl || ''
   $('#cfg-vision-key').value = ''
@@ -2621,6 +2661,7 @@ async function saveSettings() {
   const body = {
     baseUrl: $('#cfg-base').value.trim(),
     model: $('#cfg-model').value.trim(),
+    knowledgeOcr: $('#cfg-kb-ocr').checked,
     visionModel: $('#cfg-vision').value.trim(),
     visionBaseUrl: $('#cfg-vision-base').value.trim(),
     apiFormat: $('#cfg-format').value,

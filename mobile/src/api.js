@@ -451,9 +451,22 @@ function mobileOcrStatus() {
 
 function needsMobileOcr(doc, page) {
   if (!page || page.ocr) return false
+  if (doc.kind === 'image' && doc.ocr && String(page.text || '').trim()) return false
   if (doc.kind !== 'pdf' && doc.kind !== 'image') return false
   if (doc.kind === 'image' && page.no !== 1) return false
   return String(page.text || '').trim().length < OCR_MIN_CHARS
+}
+
+// 同一来源可被多个目标引用。已知引用失效后再查找另一目标。
+async function stillReferenced(task) {
+  if (readConfig().knowledgeOcr === false) return false
+  if (task.owner) {
+    const owner = await db.getDoc(task.owner)
+    if (owner?.knowledge?.includes(task.docId)) return true
+  }
+  const owner = (await db.listDocs()).find(d => d.knowledge?.includes(task.docId))
+  task.owner = owner?.id
+  return Boolean(owner)
 }
 
 async function runMobileOcrTask(task) {
@@ -473,14 +486,17 @@ async function runMobileOcrTask(task) {
     task.status = 'running'
     task.updatedAt = Date.now()
     for (const page of pages) {
+      if (!await stillReferenced(task)) return mobileOcrTasks.delete(task.docId)
       task.current = page.no
       const img = await pageImageForDoc(doc, page.no)
       if (!img) throw new Error(`第 ${page.no} 页无法渲染`)
+      if (!await stillReferenced(task)) return mobileOcrTasks.delete(task.docId)
       const text = await ocrImage(img)
+      if (!await stillReferenced(task)) return mobileOcrTasks.delete(task.docId)
       const saved = await db.updateDoc(task.docId, (latest) => {
         if (!latest) return null
         const p = (latest.pages || []).find((x) => x.no === page.no)
-        if (!p) return null
+        if (latest.hash !== doc.hash || !needsMobileOcr(latest, p) || p.text !== page.text) return null
         if (text) p.text = text
         p.ocr = true
         p.ocrAt = Date.now()
@@ -507,6 +523,7 @@ async function runMobileOcrTask(task) {
 }
 
 async function ensureMobileOcr(docIds) {
+  if (readConfig().knowledgeOcr === false) return mobileOcrStatus()
   for (const id of Array.isArray(docIds) ? docIds : []) {
     if (!id || mobileOcrTasks.has(id)) continue
     const doc = await db.getDoc(id).catch(() => null)
@@ -687,6 +704,8 @@ async function handleApi(path, init) {
     }
     if (typeof body.apiKey === 'string' && body.apiKey.trim()) patch.apiKey = body.apiKey.trim()
     if (typeof body.visionApiKey === 'string' && body.visionApiKey.trim()) patch.visionApiKey = body.visionApiKey.trim()
+    if (typeof body.knowledgeOcr === 'boolean') patch.knowledgeOcr = body.knowledgeOcr
+    if (typeof body.visionModel === 'string') patch.visionModel = body.visionModel.trim()
     if (body.visionBaseUrl === '') patch.visionBaseUrl = ''
     if (['low', 'high', 'max'].includes(body.effort)) patch.effort = body.effort
     writeConfig(patch)
@@ -754,9 +773,13 @@ async function handleApi(path, init) {
         const dataUrl = await imageDocDataUrl(doc)
         const text = await ocrImage(dataUrl)
         if (text) {
-          doc.pages[0].text = text
-          doc.ocr = true
-          await db.saveDoc(doc)
+          await db.updateDoc(doc.id, latest => {
+            if (!latest?.pages?.[0] || latest.pages[0].ocr || latest.pages[0].text) return null
+            latest.pages[0].text = text
+            latest.pages[0].ocr = true
+            latest.ocr = true
+            return latest
+          })
         }
       } catch (e) {
         console.warn('[ocr]', e)
