@@ -13,6 +13,7 @@ import { BadRequest } from './lib/ids.mjs'
 import { state, usage, setFlags, setConfig, setServerVersion } from './lib/routes/state.mjs'
 import { importDoc, getDoc, hideDoc, restoreDoc, purgeDoc, getFile, exportDoc } from './lib/routes/docs.mjs'
 import { createGroup, updateGroup, dissolveGroup, mergeGroups } from './lib/routes/groups.mjs'
+import { setKnowledge, removeKnowledge } from './lib/routes/knowledge.mjs'
 import { shortenNode } from './lib/routes/nodes.mjs'
 import { ask, resume, setInstruction, removeInstruction, setHighlights, deleteNode } from './lib/routes/ask.mjs'
 
@@ -97,6 +98,8 @@ router
   .post('/api/highlights', setHighlights)
   .post('/api/instruction', setInstruction)
   .post('/api/instruction/remove', removeInstruction)
+  .post('/api/knowledge/set', setKnowledge)
+  .post('/api/knowledge/remove', removeKnowledge)
   .post('/api/group', createGroup)
   .post('/api/group/update', updateGroup)
   .post('/api/group/dissolve', dissolveGroup)

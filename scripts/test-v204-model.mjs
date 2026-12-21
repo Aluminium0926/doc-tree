@@ -377,6 +377,36 @@ try {
 } catch (e) {
   ok('08 异常：' + (e?.message || e), false, e?.stack)
 }
+
+/* ================= 09 知识库进入模型检索 ================= */
+console.log('\n=== 09 知识库进入模型检索 ===')
+try {
+  await setCfg({ effort: 'high', baseUrl: 'https://api.deepseek.com/v1', apiFormat: 'openai', pageImage: 'never' })
+  const anchorId = 'c9aa001'
+  const kbId = 'c9aa002'
+  await saveDoc(anchorId, '当前课程文档', { summary: '当前文档摘要', pages: [{ no: 1, text: '当前文档正文' }] })
+  await saveDoc(kbId, '知识库参考资料', { summary: '知识库摘要', pages: [{ no: 1, text: 'KB_SECRET_9f3 参考资料正文' }] })
+  await store.setKnowledge(anchorId, [kbId])
+  const bodies = []
+  let round = 0
+  globalThis.fetch = async (url, opts = {}) => {
+    bodies.push(JSON.parse(opts.body || '{}'))
+    round++
+    if (round === 1) {
+      return openaiSse('', { toolCall: { name: 'search_docs', arguments: JSON.stringify({ query: 'KB_SECRET_9f3' }) } })
+    }
+    return openaiSse('知识库回答')
+  }
+  const r = await askRun({ docId: anchorId, question: '按知识库回答', anchor: { kind: 'doc', page: 1, quote: '' } })
+  ok('知识库问答完成', r.status === 200 && r.events.some((e) => e.type === 'done'), r.text.slice(0, 120))
+  ok('提示词出现知识库标题与检索说明', JSON.stringify(bodies[0]?.messages || []).includes('【知识库') && JSON.stringify(bodies[0]?.messages || []).includes('《知识库参考资料》'), JSON.stringify(bodies[0]?.messages || []).slice(0, 300))
+  const toolMsg = [...(bodies[1]?.messages || [])].reverse().find((m) => m.role === 'tool')
+  ok('search_docs 能检索到知识库正文', String(toolMsg?.content || '').includes('KB_SECRET_9f3') && String(toolMsg?.content || '').includes('《知识库参考资料》'), String(toolMsg?.content || '').slice(0, 180))
+  ok('提示词没有把知识库当组内文档', !JSON.stringify(bodies[0]?.messages || []).includes('【文档组（'))
+  await store.clearKnowledge(anchorId)
+} catch (e) {
+  ok('09 异常：' + (e?.message || e), false, e?.stack)
+}
 globalThis.fetch = origFetch
 
 await rm(DATA, { recursive: true, force: true }).catch(() => {})

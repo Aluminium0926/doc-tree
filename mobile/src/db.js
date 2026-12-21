@@ -55,6 +55,7 @@ export async function listDocs() {
       createdAt: d.createdAt || 0,
       hash: d.hash || '',
       hidden: Boolean(d.hidden),
+      knowledge: Array.isArray(d.knowledge) ? d.knowledge : [],
       updatedAt: d.updatedAt || d.createdAt || 0
     }))
     .sort((a, b) => b.createdAt - a.createdAt)

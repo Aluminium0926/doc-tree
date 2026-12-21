@@ -744,6 +744,175 @@ try {
   ok('04 异常：' + (e?.message || e), false, e?.stack)
 }
 
+console.log('\n=== 11 知识库：右键目标 / 勾选来源 / 徽标 ===')
+try {
+  const kbHost = await importText('kb-host.txt', '知识库宿主文档：当前正在阅读的课程。')
+  const kb1 = await importText('kb-1.txt', '知识库一：糖类化学。')
+  const kb2 = await importText('kb-2.txt', '知识库二：脂类化学。')
+  const kb3 = await importText('kb-3.txt', '知识库三：氨基酸。')
+  const kb4 = await importText('kb-4.txt', '知识库四：酶动力学。')
+  const kb5 = await importText('kb-5.txt', '知识库五：维生素。')
+  await postJson('/api/instruction', { docId: kbHost, text: '测试指令' })
+  const targetGroup = await postJson('/api/group', { name: '知识库目标组', docIds: [kb4, kb5] })
+  ok('知识库测试目标组创建成功', targetGroup.status === 200)
+
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForFunction(() => document.querySelectorAll('.doc-item').length >= 12, { timeout: 20000 })
+  await openDoc(kbHost)
+  ok('目标文档初始没有知识库', !(await page.$eval('#doc-meta', (el) => el.textContent)).includes('知识库'))
+
+  // 右键目标文档 → 添加知识库 → 勾选来源
+  await page.evaluate((id) => {
+    document.querySelector(`.doc-item[data-id="${id}"]`).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 180 }))
+  }, kbHost)
+  await page.waitForSelector('.kb-menu button', { timeout: 5000 })
+  ok('右键文档出现“添加知识库”', (await page.$eval('.kb-menu button', (el) => el.textContent)) === '添加知识库')
+  await page.click('.kb-menu button')
+  await page.waitForSelector('#kb-picker:not([hidden])', { timeout: 5000 })
+  const picker1 = await page.evaluate((hostId) => ({
+    title: document.querySelector('#kb-picker-title')?.textContent,
+    hint: document.querySelector('#kb-picker-hint')?.textContent || '',
+    values: [...document.querySelectorAll('#kb-picker-list input[type="checkbox"]')].map((x) => x.value),
+    labels: [...document.querySelectorAll('#kb-picker-list .kb-pick-title')].map((x) => x.textContent),
+    excludesHost: ![...document.querySelectorAll('#kb-picker-list input[type="checkbox"]')].some((x) => x.value === hostId)
+  }), kbHost)
+  ok('打开勾选其他文档的界面', picker1.title === '添加知识库' && picker1.excludesHost && picker1.labels.includes('kb-1') && picker1.labels.includes('kb-2'), JSON.stringify(picker1))
+  await page.evaluate((ids) => {
+    for (const cb of document.querySelectorAll('#kb-picker-list input[type="checkbox"]')) if (ids.includes(cb.value)) cb.checked = true
+  }, [kb1, kb2])
+  await page.click('#kb-picker-ok')
+  await waitFor(async () => page.evaluate(async (hostId) => {
+    const { S } = await import('/modules/state.js')
+    const host = S.docs.find((d) => d.id === hostId)
+    return Array.isArray(host?.knowledge) && host.knowledge.length === 2 && document.querySelector('#doc-meta')?.textContent.includes('知识库 2')
+  }, kbHost), 8000)
+  const afterSet = await page.evaluate((hostId) => ({
+    meta: document.querySelector('#doc-meta')?.textContent || '',
+    order: [...document.querySelectorAll('#doc-meta .meta-instr, #doc-meta .meta-kb')].map((e) => e.className)
+  }), kbHost)
+  const hostKnowledge = await page.evaluate(async (hostId) => (await import('/modules/state.js')).S.docs.find((d) => d.id === hostId)?.knowledge || [], kbHost)
+  ok('勾选后知识库写入目标文档', hostKnowledge.length === 2 && hostKnowledge.includes(kb1) && hostKnowledge.includes(kb2), JSON.stringify(hostKnowledge))
+  ok('徽标放在指令旁边显示“知识库 2”', afterSet.meta.includes('指令 1') && afterSet.meta.includes('知识库 2') && afterSet.order.join(',') === 'meta-instr,meta-kb', JSON.stringify(afterSet))
+  ok('知识库来源文档从普通文档列表隐藏', !(await page.$(`.doc-item[data-id="${kb1}"]`)) && !(await page.$(`.doc-item[data-id="${kb2}"]`)))
+
+  // 单击徽标查看，再从“修改知识库”补选
+  await page.click('#doc-meta .meta-kb')
+  await page.waitForSelector('#kb-pop:not([hidden])', { timeout: 5000 })
+  const pop1 = await page.evaluate(() => ({
+    titles: [...document.querySelectorAll('#kb-list .kb-open span')].map((e) => e.textContent),
+    items: document.querySelectorAll('#kb-list .kb-item').length
+  }))
+  ok('单击徽标显示当前知识库来源', pop1.items === 2 && pop1.titles.includes('kb-1') && pop1.titles.includes('kb-2'), JSON.stringify(pop1))
+  await page.click('#kb-edit')
+  await page.waitForSelector('#kb-picker:not([hidden])', { timeout: 5000 })
+  const prechecked = await page.evaluate(() => [...document.querySelectorAll('#kb-picker-list input[type="checkbox"]:checked')].map((x) => x.value).sort())
+  ok('修改界面预先勾选已有来源', prechecked.length === 2 && prechecked.includes(kb1) && prechecked.includes(kb2), JSON.stringify(prechecked))
+  await page.evaluate((id) => {
+    const cb = [...document.querySelectorAll('#kb-picker-list input[type="checkbox"]')].find((x) => x.value === id)
+    if (cb) cb.checked = true
+  }, kb3)
+  await page.click('#kb-picker-ok')
+  await waitFor(async () => page.evaluate(async (hostId) => {
+    const { S } = await import('/modules/state.js')
+    const host = S.docs.find((d) => d.id === hostId)
+    return Array.isArray(host?.knowledge) && host.knowledge.length === 3 && document.querySelector('#doc-meta')?.textContent.includes('知识库 3')
+  }, kbHost), 8000)
+  ok('修改知识库后补选来源生效', (await page.$eval('#doc-meta', (el) => el.textContent)).includes('知识库 3'))
+
+  // 从弹层移出一个来源
+  await page.click('#doc-meta .meta-kb')
+  await page.waitForSelector('#kb-pop:not([hidden])', { timeout: 5000 })
+  await page.evaluate(() => {
+    ;[...document.querySelectorAll('#kb-list .kb-item')].find((r) => r.textContent.includes('kb-3'))?.querySelector('.kb-del')?.click()
+  })
+  await waitFor(async () => page.evaluate(async (hostId) => {
+    const { S } = await import('/modules/state.js')
+    const host = S.docs.find((d) => d.id === hostId)
+    return Array.isArray(host?.knowledge) && host.knowledge.length === 2 && document.querySelector('#doc-meta')?.textContent.includes('知识库 2')
+  }, kbHost), 8000)
+  ok('弹层移出后来源数减少', (await page.$eval('#doc-meta', (el) => el.textContent)).includes('知识库 2'))
+  ok('不再被引用的来源恢复显示在文档库', Boolean(await page.$(`.doc-item[data-id="${kb3}"]`)))
+
+  // 右键组标题为整组选择知识库
+  await page.evaluate((gid) => {
+    document.querySelector(`.doc-group[data-gid="${gid}"] .g-name`)?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 240 }))
+  }, targetGroup.json.group.id)
+  await page.waitForSelector('.kb-menu button', { timeout: 5000 })
+  await page.click('.kb-menu button')
+  await page.waitForSelector('#kb-picker:not([hidden])', { timeout: 5000 })
+  ok('右键组标题打开同一勾选界面并标注组名', (await page.$eval('#kb-picker-hint', (el) => el.textContent)).includes('知识库目标组'))
+  await page.evaluate((id) => {
+    const cb = [...document.querySelectorAll('#kb-picker-list input[type="checkbox"]')].find((x) => x.value === id)
+    if (cb) cb.checked = true
+  }, kb1)
+  await page.click('#kb-picker-ok')
+  await waitFor(async () => page.evaluate(async ({ gid, sourceId }) => {
+    const r = await fetch('/api/state')
+    const j = await r.json()
+    const group = j.groups.find((g) => g.id === gid)
+    return Boolean(group) && group.docIds.every((id) => j.docs.find((d) => d.id === id)?.knowledge?.includes(sourceId))
+  }, { gid: targetGroup.json.group.id, sourceId: kb1 }), 8000)
+  ok('组标题选择后组内所有成员获得同一知识库', true)
+
+  // 打开组内文档查看徽标，再右键组内文档补选
+  await openDoc(kb4)
+  await waitFor(async () => page.evaluate(() => document.querySelector('#doc-meta')?.textContent.includes('知识库 1')), 8000)
+  ok('组内文档显示共享知识库徽标', (await page.$eval('#doc-meta', (el) => el.textContent)).includes('知识库 1'))
+  await page.evaluate((id) => {
+    document.querySelector(`.doc-item[data-id="${id}"]`).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 180 }))
+  }, kb4)
+  await page.waitForSelector('.kb-menu button', { timeout: 5000 })
+  await page.click('.kb-menu button')
+  await page.waitForSelector('#kb-picker:not([hidden])', { timeout: 5000 })
+  const groupPre = await page.evaluate(() => [...document.querySelectorAll('#kb-picker-list input[type="checkbox"]:checked')].map((x) => x.value))
+  ok('右键组内文档时修改界面共用整组已有来源', groupPre.includes(kb1), JSON.stringify(groupPre))
+  await page.evaluate((id) => {
+    const cb = [...document.querySelectorAll('#kb-picker-list input[type="checkbox"]')].find((x) => x.value === id)
+    if (cb) cb.checked = true
+  }, kb2)
+  await page.click('#kb-picker-ok')
+  await waitFor(async () => page.evaluate(async ({ gid, a, b }) => {
+    const r = await fetch('/api/state')
+    const j = await r.json()
+    const group = j.groups.find((g) => g.id === gid)
+    return Boolean(group) && group.docIds.every((id) => {
+      const k = j.docs.find((d) => d.id === id)?.knowledge || []
+      return k.includes(a) && k.includes(b)
+    })
+  }, { gid: targetGroup.json.group.id, a: kb1, b: kb2 }), 8000)
+  ok('右键组内文档补选后整组同步更新', true)
+  await openDoc(kb5)
+  await waitFor(async () => page.evaluate(() => document.querySelector('#doc-meta')?.textContent.includes('知识库 2')), 8000)
+  ok('组内另一份文档徽标同步为知识库 2', (await page.$eval('#doc-meta', (el) => el.textContent)).includes('知识库 2'))
+
+  // 清空目标组知识库
+  await page.click('#doc-meta .meta-kb')
+  await page.waitForSelector('#kb-pop:not([hidden])', { timeout: 5000 })
+  await page.click('#kb-clear')
+  await page.waitForSelector('#confirm:not([hidden])', { timeout: 5000 })
+  await page.click('#confirm-ok')
+  await waitFor(async () => page.evaluate(async (gid) => {
+    const r = await fetch('/api/state')
+    const j = await r.json()
+    const group = j.groups.find((g) => g.id === gid)
+    return Boolean(group) && group.docIds.every((id) => (j.docs.find((d) => d.id === id)?.knowledge || []).length === 0)
+  }, targetGroup.json.group.id), 8000)
+  const clearState = await page.evaluate(async ({ gid, ids }) => {
+    const r = await fetch('/api/state')
+    const j = await r.json()
+    const { S } = await import('/modules/state.js')
+    return {
+      current: S.doc?.id,
+      groupExists: Boolean(j.groups.find((g) => g.id === gid)),
+      group: j.groups.find((g) => g.id === gid),
+      docs: j.docs.filter((d) => ids.includes(d.id)).map((d) => ({ id: d.id, k: d.knowledge }))
+    }
+  }, { gid: targetGroup.json.group.id, ids: [kb4, kb5] })
+  ok('清空组知识库后组内成员同步为空', !(await page.$eval('#doc-meta', (el) => el.textContent)).includes('知识库'), JSON.stringify(clearState))
+} catch (e) {
+  ok('11 异常：' + (e?.message || e), false, e?.stack)
+}
+
 ok('全程没有未捕获 JS 错误', pageErrors.length === 0, pageErrors.slice(0, 5).join(' | '))
 
 await browser.close()

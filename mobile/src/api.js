@@ -215,6 +215,10 @@ async function handleAsk(init) {
   const group = groupOfDoc(doc.id)
   let docs = [doc]
   if (group) docs = (await Promise.all(group.docIds.map((id) => db.getDoc(id)))).filter(Boolean)
+  const knowledgeDocs = await knowledgeDocsFor(docs)
+  const toolDocs = [...docs, ...knowledgeDocs]
+  const knowledgeIds = contextKnowledgeIds(docs)
+  if (knowledgeIds.length) ensureMobileOcr(knowledgeIds).catch(() => {})
 
   const tree = await docTree(body.docId)
   const cfg = readConfig()
@@ -281,7 +285,7 @@ async function handleAsk(init) {
       if (node.sources?.length) send({ type: 'web-sources', sources: node.sources })
     }
     try {
-      const messages = buildAskMessages({ docs, tree, node, image: pageImage, webSearch, allowPageImage })
+      const messages = buildAskMessages({ docs, tree, node, image: pageImage, webSearch, allowPageImage, knowledgeDocs })
       const usage = await streamChatWithTools(
         messages,
         (d) => {
@@ -306,7 +310,7 @@ async function handleAsk(init) {
               addSources(r.sources)
               return JSON.stringify({ title: r.title, url: r.url, content: r.content })
             }
-            return execWithPageImage(docs, doc.id, name, args, cfg, imageState)
+            return execWithPageImage(toolDocs, doc.id, name, args, cfg, imageState)
           },
           onTool: (t) => send({ type: 'tool', name: t.name, args: t.args }),
           onReasoning: (t) => {
@@ -373,6 +377,146 @@ function readGroups() {
 }
 function writeGroups(groups) {
   localStorage.setItem(GROUPS_KEY, JSON.stringify(groups))
+}
+
+// 移动端知识库：知识源 id 写在每份文档的 knowledge 字段（组内成员同步为同一份）。
+function knowledgeIdsOf(v) {
+  return [...new Set((Array.isArray(v) ? v : []).filter((x) => typeof x === 'string' && /^[0-9a-f]{6,32}$/.test(x)))]
+}
+
+function contextKnowledgeIds(docs) {
+  const ids = []
+  for (const d of docs) {
+    for (const id of knowledgeIdsOf(d?.knowledge)) if (!ids.includes(id)) ids.push(id)
+  }
+  return ids.filter((id) => !docs.some((d) => d.id === id))
+}
+
+async function knowledgeDocsFor(docs) {
+  const ids = contextKnowledgeIds(docs)
+  const list = (await Promise.all(ids.map((id) => db.getDoc(id).catch(() => null)))).filter(Boolean)
+  return list.filter((k) => !docs.some((d) => d.id === k.id))
+}
+
+async function writeTargetKnowledgeMobile(docId, sourceIds) {
+  const doc = await db.getDoc(docId).catch(() => null)
+  if (!doc) return null
+  const groups = readGroups()
+  const group = groups.find((g) => g.docIds.includes(docId)) || null
+  const targets = group ? [...new Set(group.docIds)] : [docId]
+  const targetSet = new Set(targets)
+  const valid = []
+  for (const id of knowledgeIdsOf(sourceIds)) {
+    if (targetSet.has(id)) continue
+    if (await db.getDoc(id).catch(() => null)) valid.push(id)
+  }
+  for (const id of targets) {
+    await db.updateDoc(id, (d) => {
+      if (!d) return null
+      d.knowledge = valid.slice()
+      return d
+    })
+  }
+  return { targetIds: targets, knowledge: valid }
+}
+
+async function contextKnowledgeFor(docId) {
+  const groups = readGroups()
+  const group = groups.find((g) => g.docIds.includes(docId)) || null
+  const targets = group ? [...new Set(group.docIds)] : [docId]
+  const ids = []
+  for (const id of targets) {
+    const d = await db.getDoc(id).catch(() => null)
+    for (const source of knowledgeIdsOf(d?.knowledge)) if (!ids.includes(source)) ids.push(source)
+  }
+  return { targets, ids: ids.filter((x) => !targets.includes(x)) }
+}
+
+// ---------- 知识库 OCR（移动端后台串行） ----------
+const OCR_MIN_CHARS = 20
+const mobileOcrTasks = new Map()
+let mobileOcrQueue = Promise.resolve()
+
+function mobileOcrStatus() {
+  return [...mobileOcrTasks.values()].map((t) => ({
+    docId: t.docId,
+    title: t.title,
+    status: t.status,
+    done: t.done,
+    total: t.total,
+    current: t.current,
+    error: t.error
+  }))
+}
+
+function needsMobileOcr(doc, page) {
+  if (!page || page.ocr) return false
+  if (doc.kind !== 'pdf' && doc.kind !== 'image') return false
+  if (doc.kind === 'image' && page.no !== 1) return false
+  return String(page.text || '').trim().length < OCR_MIN_CHARS
+}
+
+async function runMobileOcrTask(task) {
+  try {
+    const doc = await db.getDoc(task.docId)
+    if (!doc) {
+      mobileOcrTasks.delete(task.docId)
+      return
+    }
+    task.title = doc.title
+    const pages = (doc.pages || []).filter((p) => needsMobileOcr(doc, p))
+    if (!pages.length) {
+      mobileOcrTasks.delete(task.docId)
+      return
+    }
+    task.total = pages.length
+    task.status = 'running'
+    task.updatedAt = Date.now()
+    for (const page of pages) {
+      task.current = page.no
+      const img = await pageImageForDoc(doc, page.no)
+      if (!img) throw new Error(`第 ${page.no} 页无法渲染`)
+      const text = await ocrImage(img)
+      const saved = await db.updateDoc(task.docId, (latest) => {
+        if (!latest) return null
+        const p = (latest.pages || []).find((x) => x.no === page.no)
+        if (!p) return null
+        if (text) p.text = text
+        p.ocr = true
+        p.ocrAt = Date.now()
+        if (!text) p.ocrEmpty = true
+        return latest
+      })
+      if (!saved) {
+        mobileOcrTasks.delete(task.docId)
+        return
+      }
+      task.done++
+      task.updatedAt = Date.now()
+    }
+    task.status = 'done'
+  } catch (e) {
+    task.status = 'error'
+    task.error = String(e?.message || e).slice(0, 160)
+  } finally {
+    task.updatedAt = Date.now()
+    setTimeout(() => {
+      if (mobileOcrTasks.get(task.docId) === task) mobileOcrTasks.delete(task.docId)
+    }, 60_000)
+  }
+}
+
+async function ensureMobileOcr(docIds) {
+  for (const id of Array.isArray(docIds) ? docIds : []) {
+    if (!id || mobileOcrTasks.has(id)) continue
+    const doc = await db.getDoc(id).catch(() => null)
+    if (!doc || mobileOcrTasks.has(id)) continue
+    if (!(doc.pages || []).some((p) => needsMobileOcr(doc, p))) continue
+    const task = { docId: id, title: doc.title || '', total: 0, done: 0, current: 0, status: 'queued', error: '', updatedAt: Date.now() }
+    mobileOcrTasks.set(id, task)
+    mobileOcrQueue = mobileOcrQueue.then(() => runMobileOcrTask(task)).catch(() => {})
+  }
+  return mobileOcrStatus()
 }
 function groupOfDoc(docId) {
   return readGroups().find((g) => g.docIds.includes(docId)) || null
@@ -460,7 +604,9 @@ async function handleApi(path, init) {
       ...d,
       groupId: groups.find((g) => g.docIds.includes(d.id))?.id || null
     }))
-    return json({ docs, groups, flags, config: publicConfig() })
+    const sources = [...new Set(docs.flatMap((d) => (Array.isArray(d.knowledge) ? d.knowledge : [])))]
+    if (sources.length) await ensureMobileOcr(sources)
+    return json({ docs, groups, flags, ocr: mobileOcrStatus(), config: publicConfig() })
   }
 
   if (p === '/api/usage' && method === 'GET') {
@@ -763,7 +909,39 @@ async function handleApi(path, init) {
   if (p === '/api/doc/purge' && method === 'POST') {
     const body = await bodyJson(init)
     await db.deleteDoc(body.id)
+    for (const d of await db.listDocsRaw()) {
+      if (d.id === body.id || !knowledgeIdsOf(d.knowledge).includes(body.id)) continue
+      await db.updateDoc(d.id, (latest) => {
+        if (!latest) return null
+        latest.knowledge = knowledgeIdsOf(latest.knowledge).filter((x) => x !== body.id)
+        return latest
+      })
+    }
     return json({ ok: true })
+  }
+
+  if (p === '/api/knowledge/set' && method === 'POST') {
+    return withTreeWriteLock(async () => {
+      const body = await bodyJson(init)
+      const docId = String(body.docId || '')
+      const result = await writeTargetKnowledgeMobile(docId, Array.isArray(body.docIds) ? body.docIds : [])
+      if (!result) return json({ error: '文档不存在' }, 404)
+      const ocr = await ensureMobileOcr(result.knowledge)
+      return json({ ok: true, docIds: result.targetIds, knowledge: result.knowledge, ocr })
+    })
+  }
+
+  if (p === '/api/knowledge/remove' && method === 'POST') {
+    return withTreeWriteLock(async () => {
+      const body = await bodyJson(init)
+      const docId = String(body.docId || '')
+      const current = await contextKnowledgeFor(docId)
+      if (!current.targets.length || !(await db.getDoc(docId))) return json({ error: '文档不存在' }, 404)
+      const next = body.clear ? [] : current.ids.filter((x) => x !== body.id)
+      const result = await writeTargetKnowledgeMobile(docId, next)
+      if (!result) return json({ error: '文档不存在' }, 404)
+      return json({ ok: true, docIds: result.targetIds, knowledge: result.knowledge })
+    })
   }
 
   {
@@ -847,6 +1025,10 @@ async function handleApi(path, init) {
     const group = groupOfDoc(doc.id)
     let docs = [doc]
     if (group) docs = (await Promise.all(group.docIds.map((id) => db.getDoc(id)))).filter(Boolean)
+    const knowledgeDocs = await knowledgeDocsFor(docs)
+    const toolDocs = [...docs, ...knowledgeDocs]
+    const knowledgeIds = contextKnowledgeIds(docs)
+    if (knowledgeIds.length) ensureMobileOcr(knowledgeIds).catch(() => {})
     const tree = await docTree(body.docId)
     const node = tree.nodes[body.nodeId]
     if (!node) return json({ error: '这条回答不存在' }, 404)
@@ -860,7 +1042,7 @@ async function handleApi(path, init) {
       } catch {}
       if (resumeImage) imageState.imagesLeft--
     }
-    const messages = buildAskMessages({ docs, tree, node, image: resumeImage, allowPageImage })
+    const messages = buildAskMessages({ docs, tree, node, image: resumeImage, allowPageImage, knowledgeDocs })
     messages.push({ role: 'assistant', content: node.answer || '（还没有任何内容）' })
     messages.push({ role: 'user', content: '（上面的回答被中断了。请从断点处继续写，不要重复已有内容，也不要重新开头。）' })
 
@@ -879,7 +1061,7 @@ async function handleApi(path, init) {
               ? { baseUrl: cfg.visionBaseUrl || cfg.baseUrl, apiKey: cfg.visionApiKey || cfg.apiKey, format: cfg.visionFormat || cfg.apiFormat }
               : null,
             specs: toolSpecsForCfg(cfg, false),
-            exec: (name, args) => execWithPageImage(docs, doc.id, name, args, cfg, imageState),
+            exec: (name, args) => execWithPageImage(toolDocs, doc.id, name, args, cfg, imageState),
             onTool: (t2) => send({ type: 'tool', name: t2.name, args: t2.args }),
             onReasoning: (t2) => {
               node.reasoning = (node.reasoning || '') + t2

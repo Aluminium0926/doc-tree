@@ -750,6 +750,130 @@ async function askLocalApi(page, body, pathname = '/api/ask') {
   ok('拒绝移出非成员，冲突时没有提前写入', checks.invalid === 409 && checks.unchanged)
   ok('相同副本可合并', checks.equal)
   ok('移动端迁移保留 80 层祖先', checks.depth === 80)
+
+  console.log('\n=== 12 移动端知识库 ===')
+  try {
+    const kbA = (await importInPage(page, 'kb-a.txt', Buffer.from('移动知识库 A 的资料'))).doc.id
+    const kbB = (await importInPage(page, 'kb-b.txt', Buffer.from('移动知识库 B 的资料'))).doc.id
+    const kbC = (await importInPage(page, 'kb-host.txt', Buffer.from('移动知识库宿主文档'))).doc.id
+    const kbD = (await importInPage(page, 'kb-target-1.txt', Buffer.from('移动知识库目标组一'))).doc.id
+    const kbE = (await importInPage(page, 'kb-target-2.txt', Buffer.from('移动知识库目标组二'))).doc.id
+    const kbGroup = await page.evaluate(async ({ a, b }) => {
+      const r = await fetch('/api/group', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ docIds: [a, b] })
+      })
+      return (await r.json()).group
+    }, { a: kbD, b: kbE })
+
+    const setC = await page.evaluate(async ({ target, ids }) => {
+      const r = await fetch('/api/knowledge/set', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ docId: target, docIds: ids })
+      })
+      return { status: r.status, json: await r.json() }
+    }, { target: kbC, ids: [kbA, kbB] })
+    const st = await page.evaluate(async () => await (await fetch('/api/state')).json())
+    const docC1 = st.docs.find((d) => d.id === kbC)
+    ok('移动端为目标文档设置知识库', setC.status === 200 && docC1?.knowledge?.length === 2 && docC1.knowledge.includes(kbA) && docC1.knowledge.includes(kbB), JSON.stringify(docC1?.knowledge))
+    ok('移动端来源文档仍是普通文档', st.docs.filter((d) => [kbA, kbB].includes(d.id)).every((d) => !d.groupId && (d.knowledge || []).length === 0))
+
+    const beforeAsk = streamBodies.length
+    await askLocalApi(page, { docId: kbC, question: '移动端知识库提示词测试', anchor: { kind: 'doc', page: 1, quote: '' } })
+    const kbBody = streamBodies.slice(beforeAsk).find((b) => JSON.stringify(b).includes('【知识库'))
+    ok('移动端提问提示词包含知识库标题', Boolean(kbBody) && JSON.stringify(kbBody).includes('kb-a') && JSON.stringify(kbBody).includes('kb-b'), kbBody ? 'ok' : 'missing')
+
+    const rem = await page.evaluate(async ({ target, id }) => {
+      const r = await fetch('/api/knowledge/remove', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ docId: target, id })
+      })
+      return { status: r.status, json: await r.json() }
+    }, { target: kbC, id: kbA })
+    const st2 = await page.evaluate(async () => await (await fetch('/api/state')).json())
+    const docC2 = st2.docs.find((d) => d.id === kbC)
+    ok('移动端移出一个知识库来源', rem.status === 200 && !docC2.knowledge.includes(kbA) && docC2.knowledge.includes(kbB), JSON.stringify(docC2.knowledge))
+
+    await page.evaluate(async (id) => {
+      await fetch('/api/doc/purge', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id })
+      })
+    }, kbB)
+    const st3 = await page.evaluate(async () => await (await fetch('/api/state')).json())
+    ok('移动端彻底删除来源文档后同步移出知识库', !(st3.docs.find((d) => d.id === kbC)?.knowledge || []).includes(kbB))
+
+    const setGroup = await page.evaluate(async ({ target, ids }) => {
+      const r = await fetch('/api/knowledge/set', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ docId: target, docIds: ids })
+      })
+      return { status: r.status, json: await r.json() }
+    }, { target: kbD, ids: [kbA] })
+    const st4 = await page.evaluate(async () => await (await fetch('/api/state')).json())
+    const groupStill = st4.groups.find((g) => g.id === kbGroup.id)
+    ok('移动端组内设置知识库不拆组', setGroup.status === 200 && Boolean(groupStill))
+    ok('移动端组内所有文档共用同一知识库', groupStill.docIds.every((id) => (st4.docs.find((d) => d.id === id)?.knowledge || []).includes(kbA)), JSON.stringify(groupStill.docIds.map((id) => st4.docs.find((d) => d.id === id)?.knowledge)))
+
+    // 知识库扫描图片：作为来源加入后自动 OCR 写回页面文字
+    const ocrId = 'ab12001'
+    await page.evaluate(async (id) => {
+      const db = await import('/src/db.js')
+      const bin = atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')
+      const bytes = new Uint8Array(bin.length)
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+      await db.saveFile(id, new Blob([bytes], { type: 'image/png' }), '.png')
+      await db.saveDoc({
+        id,
+        title: '移动扫描知识库',
+        filename: 'scan.png',
+        kind: 'image',
+        ext: '.png',
+        pages: [{ no: 1, text: '' }],
+        summary: '扫描摘要',
+        hash: 'mobile-ocr',
+        hidden: false,
+        bytes: bytes.length,
+        createdAt: Date.now(),
+        updatedAt: Date.now()
+      })
+    }, ocrId)
+    const ocrSet = await page.evaluate(async ({ target, id }) => {
+      const r = await fetch('/api/knowledge/set', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ docId: target, docIds: [id] })
+      })
+      return { status: r.status, json: await r.json() }
+    }, { target: kbC, id: ocrId })
+    ok('移动端扫描图片作为知识库来源', ocrSet.status === 200 && ocrSet.json.knowledge.includes(ocrId), JSON.stringify(ocrSet.json))
+    let ocrDoc = null
+    for (let i = 0; i < 150; i++) {
+      ocrDoc = await page.evaluate(async (id) => {
+        const db = await import('/src/db.js')
+        return await db.getDoc(id)
+      }, ocrId)
+      if (ocrDoc?.pages?.[0]?.ocr) break
+      await sleep(20)
+    }
+    ok('移动端知识库扫描图片自动 OCR 写回', ocrDoc?.pages?.[0]?.ocr === true && String(ocrDoc.pages[0].text).includes('模拟回答'), JSON.stringify(ocrDoc?.pages?.[0]))
+    const ocrState = await page.evaluate(async () => await (await fetch('/api/state')).json())
+    ok('移动端 OCR 状态可查询', ocrState.ocr.some((x) => x.docId === ocrId && x.status === 'done'), JSON.stringify(ocrState.ocr))
+    await page.evaluate(async (target) => {
+      await fetch('/api/knowledge/remove', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ docId: target, clear: true })
+      })
+    }, kbC)
+  } catch (e) {
+    ok('12 异常：' + (e?.message || e), false, e?.stack)
+  }
   await ctx.close()
 }
 

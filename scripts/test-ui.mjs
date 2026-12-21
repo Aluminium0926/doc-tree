@@ -908,6 +908,7 @@ const vert = vertical[0]
   ok('Fischer：渲染成功', fisher && !fisher.missing && fisher.state === 'done', JSON.stringify(fisher))
   ok('Fischer：style=fischer 且是自绘 SVG', fisher?.style === 'fischer' && fisher?.isFischer === true, JSON.stringify(fisher))
   ok('Fischer：一条竖链 + 每行两条横键', fisher?.vertical === 1 && fisher?.horizontal === 8, JSON.stringify(fisher))
+  ok('Fischer：键长采用紧凑网格（横键 40px，竖链 200px）', fisher?.horizLen === 40 && fisher?.vertLen === 200, JSON.stringify({ horizLen: fisher?.horizLen, vertLen: fisher?.vertLen }))
 ok('Fischer：上下端基团正确', (fisher?.caps || []).join(',') === 'CH2OH,CHO', (fisher?.caps || []).join(','))
   // 端基的"连接原子"要对准竖线：CH2OH/CHO 的连接原子在首字母，文字左边缘应贴着竖线
   {

@@ -1,5 +1,5 @@
-import { enhanceChemBlocks } from './chem.js?v=1.4.11'
-import { enhancePlotBlocks } from './plot.js?v=1.4.11'
+import { enhanceChemBlocks } from './chem.js?v=1.5.0'
+import { enhancePlotBlocks } from './plot.js?v=1.5.0'
 import { $, esc, trunc, formatTokens, usageLine } from './modules/util.js'
 import { renderMarkdown, enhanceCodeBlocks } from './modules/markdown.js'
 import { apiFetch, apiJson, apiStream, uploadFile, fileUrl, exportUrl } from './modules/api.js'
@@ -460,6 +460,7 @@ async function loadState() {
   if (!Array.isArray(r.docs)) throw new Error('返回数据不完整')
   S.docs = r.docs
   S.groups = r.groups || []
+  S.ocr = Array.isArray(r.ocr) ? r.ocr : []
   S.flags = r.flags || {}
   S.cfg = r.config || {}
   S.serverVersion = r.serverVersion || ''
@@ -517,6 +518,10 @@ function docRow(d, inGroup) {
     if (!r.ok) return toast(j.error || '移出失败')
     toast(j.dissolved ? '组只剩 1 份，已自动解散，提问树已保留' : `已把《${d.title}》移出组`)
   })
+  el.addEventListener('contextmenu', (e) => {
+    e.preventDefault()
+    openKbMenu(el, d.id)
+  })
   el.querySelector('.x')?.addEventListener('click', async (e) => {
     e.stopPropagation()
     if (!(await confirmRemove(d.title))) return
@@ -532,10 +537,14 @@ function docRow(d, inGroup) {
 function renderLibrary() {
   const box = $('#doc-list')
   box.innerHTML = ''
-  const visible = S.docs.filter((d) => !d.hidden)
-  const hidden = S.docs.filter((d) => d.hidden)
+  // 作为任意文档/组“知识库来源”的文档，平时从文档库隐藏，只通过知识库徽标查看/修改。
+  const sourceSet = new Set((S.docs || []).flatMap((d) => (Array.isArray(d.knowledge) ? d.knowledge : [])))
+  const visible = S.docs.filter((d) => !d.hidden && !sourceSet.has(d.id))
+  const hidden = S.docs.filter((d) => d.hidden && !sourceSet.has(d.id))
   if (!visible.length && !hidden.length) {
-    box.innerHTML = '<div class="tree-empty">还没有文档</div>'
+    box.innerHTML = sourceSet.size
+      ? `<div class="tree-empty">知识库来源文档已隐藏（${sourceSet.size} 份）</div>`
+      : '<div class="tree-empty">还没有文档</div>'
     return
   }
   const groups = S.groups || []
@@ -594,6 +603,13 @@ function renderLibrary() {
       else S.collapsedGroups.add(g.id)
       localStorage.setItem('dt:collapsedGroups', JSON.stringify([...S.collapsedGroups]))
       renderLibrary()
+    })
+    row.addEventListener('contextmenu', (e) => {
+      if (e.target.closest('button')) return
+      const first = members[0]
+      if (!first) return
+      e.preventDefault()
+      openKbMenu(row, first.id)
     })
     row.querySelector('.g-name').addEventListener('dblclick', (e) => {
       e.stopPropagation()
@@ -762,6 +778,42 @@ function openGroupMenu(anchor, g) {
   })
 }
 
+function openKbMenu(anchor, docId) {
+  document.querySelector('.g-menu')?.remove()
+  const menu = document.createElement('div')
+  menu.className = 'g-menu kb-menu'
+  const btn = document.createElement('button')
+  btn.dataset.act = 'add-kb'
+  btn.textContent = '添加知识库'
+  menu.appendChild(btn)
+  document.body.appendChild(menu)
+  const r = anchor.getBoundingClientRect()
+  menu.style.left = Math.round(Math.min(r.left, window.innerWidth - 190)) + 'px'
+  menu.style.top = Math.round(r.bottom + 4) + 'px'
+  const close = () => {
+    menu.remove()
+    document.removeEventListener('pointerdown', onDoc, true)
+    document.removeEventListener('keydown', onKey, true)
+  }
+  const onDoc = (e) => {
+    if (!menu.contains(e.target)) close()
+  }
+  const onKey = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      close()
+    }
+  }
+  setTimeout(() => {
+    document.addEventListener('pointerdown', onDoc, true)
+    document.addEventListener('keydown', onKey, true)
+  }, 0)
+  btn.addEventListener('click', async () => {
+    close()
+    await openKbPicker(docId)
+  })
+}
+
 function updateGroupBar() {
   const n = S.selected.size
   const c = $('#group-bar-count')
@@ -891,6 +943,28 @@ async function importFiles(files) {
 }
 
 /* ================= 打开文档 ================= */
+function knowledgeTargetIds(docId = S.doc?.id) {
+  if (!docId) return []
+  const group = (S.groups || []).find((g) => (g.docIds || []).includes(docId))
+  return group ? [...new Set(group.docIds || [])] : [docId]
+}
+
+// 当前文档/组的知识库：成员各自 knowledge 的并集，排除被参考文档自己。
+function knowledgeDocsFor(docId = S.doc?.id) {
+  const targets = knowledgeTargetIds(docId)
+  const targetSet = new Set(targets)
+  const out = new Map()
+  for (const id of targets) {
+    const d = (S.docs || []).find((x) => x.id === id)
+    for (const source of Array.isArray(d?.knowledge) ? d.knowledge : []) {
+      if (targetSet.has(source) || out.has(source)) continue
+      const src = (S.docs || []).find((x) => x.id === source)
+      if (src) out.set(source, src)
+    }
+  }
+  return [...out.values()]
+}
+
 function renderDocMeta() {
   const el = $('#doc-meta')
   if (!el) return
@@ -905,7 +979,8 @@ function renderDocMeta() {
         ? (S.doc.pages?.[0]?.text ? `图片 · OCR ${S.doc.pages[0].text.length.toLocaleString()} 字` : '图片 · 未识别文字')
         : `${(S.doc.kind || '').toUpperCase()} · ${(S.doc.pages?.[0]?.text || '').length.toLocaleString()} 字`
   const n = (S.doc.instructions || []).length
-  el.innerHTML = esc(base) + (n ? ` · <span class="meta-instr">指令 ${n}</span>` : '')
+  const kn = knowledgeDocsFor().length
+  el.innerHTML = esc(base) + (n ? ` · <span class="meta-instr">指令 ${n}</span>` : '') + (kn ? ` · <span class="meta-kb">知识库 ${kn}</span>` : '')
 }
 
 function closeInstrPop() {
@@ -915,6 +990,7 @@ function closeInstrPop() {
 
 function openInstrPop() {
   if (!S.doc) return
+  closeKbPop()
   const list = S.doc.instructions || []
   const pop = $('#instr-pop')
   const box = $('#instr-list')
@@ -965,6 +1041,228 @@ async function clearInstructions() {
   closeInstrPop()
   toast('已清除所有指令')
 }
+
+let kbOcrTimer = null
+
+function stopKbOcrPoll() {
+  if (kbOcrTimer) clearTimeout(kbOcrTimer)
+  kbOcrTimer = null
+}
+
+function scheduleKbOcrPoll() {
+  if (kbOcrTimer) return
+  if (!(S.ocr || []).some((x) => x.status === 'queued' || x.status === 'running')) return
+  kbOcrTimer = setTimeout(async () => {
+    kbOcrTimer = null
+    const pop = $('#kb-pop')
+    if (!pop || pop.hidden) return
+    try {
+      const r = await apiFetch('/api/state')
+      if (r.ok) {
+        const j = await r.json()
+        S.ocr = Array.isArray(j.ocr) ? j.ocr : []
+        if (Array.isArray(j.docs)) S.docs = j.docs
+        if (!pop.hidden) openKbPop()
+      }
+    } catch {}
+    if (pop && !pop.hidden) scheduleKbOcrPoll()
+  }, 1500)
+}
+
+function closeKbPop() {
+  stopKbOcrPoll()
+  const pop = $('#kb-pop')
+  if (pop) pop.hidden = true
+}
+
+function openKbPop() {
+  closeInstrPop()
+  const pop = $('#kb-pop')
+  const box = $('#kb-list')
+  if (!pop || !box) return
+  const list = knowledgeDocsFor()
+  if (!list.length) {
+    closeKbPop()
+    return
+  }
+  box.innerHTML = ''
+  list.forEach((d) => {
+    const row = document.createElement('div')
+    row.className = 'kb-item'
+    const open = document.createElement('button')
+    open.className = 'kb-open'
+    open.title = '打开查看这份知识库文件'
+    const title = document.createElement('span')
+    title.textContent = d.title
+    const meta = document.createElement('small')
+    const ocr = (S.ocr || []).find((x) => x.docId === d.id)
+    const ocrLabel =
+      ocr?.status === 'queued'
+        ? 'OCR 排队中'
+        : ocr?.status === 'running'
+          ? `OCR 中 ${ocr.done}/${ocr.total}`
+          : ocr?.status === 'done'
+            ? 'OCR 完成'
+            : ocr?.status === 'error'
+              ? 'OCR 失败'
+              : ''
+    meta.textContent = `${(d.kind || '').toUpperCase()} · ${d.pages || 0} 页${ocrLabel ? ' · ' + ocrLabel : ''}`
+    if (ocr?.status === 'error' && ocr.error) open.title = 'OCR 失败：' + ocr.error
+    open.append(title, meta)
+    open.addEventListener('click', (e) => {
+      e.stopPropagation()
+      closeKbPop()
+      openDoc(d.id)
+    })
+    const del = document.createElement('button')
+    del.className = 'kb-del'
+    del.title = '移出知识库，恢复到文档列表'
+    del.textContent = '✕'
+    del.addEventListener('click', async (e) => {
+      e.stopPropagation()
+      await removeKbDoc(d.id)
+    })
+    row.append(open, del)
+    box.appendChild(row)
+  })
+  pop.hidden = false
+  const r = $('#doc-meta').getBoundingClientRect()
+  pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 320)) + 'px'
+  pop.style.top = Math.min(r.bottom + 6, window.innerHeight - pop.offsetHeight - 12) + 'px'
+  scheduleKbOcrPoll()
+}
+
+async function removeKbDoc(id) {
+  if (!S.doc) return
+  const r = await apiFetch('/api/knowledge/remove', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ docId: S.doc.id, id })
+  })
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok) return toast(j.error || '移出知识库失败', 'error')
+  await loadState()
+  renderLibrary()
+  renderDocMeta()
+  if (knowledgeDocsFor().length) openKbPop()
+  else closeKbPop()
+  toast('已从知识库移除')
+}
+
+async function clearKnowledge() {
+  if (!S.doc || !knowledgeDocsFor().length) return
+  const isGroup = knowledgeTargetIds().length > 1
+  if (!(await uiConfirm(isGroup ? '清空这个组的共用知识库？' : '清空当前文档的知识库？', { title: '清空知识库', okText: '清空' }))) return
+  const r = await apiFetch('/api/knowledge/remove', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ docId: S.doc.id, clear: true })
+  })
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok) return toast(j.error || '清空知识库失败', 'error')
+  await loadState()
+  renderLibrary()
+  renderDocMeta()
+  closeKbPop()
+  toast('已清空知识库')
+}
+
+function openKbPicker(docId) {
+  if (!S.doc && !docId) return
+  const picker = $('#kb-picker')
+  if (!picker) return
+  closeKbPop()
+  const targetIds = knowledgeTargetIds(docId)
+  const targetSet = new Set(targetIds)
+  const group = (S.groups || []).find((g) => (g.docIds || []).includes(docId))
+  const targetDoc = (S.docs || []).find((d) => d.id === docId)
+  const selected = new Set(knowledgeDocsFor(docId).map((d) => d.id))
+  const choices = (S.docs || []).filter((d) => !targetSet.has(d.id))
+  $('#kb-picker-title').textContent = '添加知识库'
+  $('#kb-picker-hint').textContent = group
+    ? `为组「${group.name}」勾选知识库文档，组内 ${targetIds.length} 份文档共用。`
+    : `为《${targetDoc?.title || '当前文档'}》勾选知识库文档（只供模型查资料，不合并提问树）。`
+  const list = $('#kb-picker-list')
+  list.innerHTML = ''
+  if (!choices.length) {
+    const empty = document.createElement('div')
+    empty.className = 'kb-pick-empty'
+    empty.textContent = '没有其他可添加的文档'
+    list.appendChild(empty)
+  }
+  for (const d of choices) {
+    const row = document.createElement('label')
+    row.className = 'kb-pick'
+    const cb = document.createElement('input')
+    cb.type = 'checkbox'
+    cb.value = d.id
+    cb.checked = selected.has(d.id)
+    const text = document.createElement('span')
+    text.className = 'kb-pick-title'
+    text.textContent = d.title
+    const meta = document.createElement('small')
+    meta.textContent = `${(d.kind || '').toUpperCase()} · ${d.pages || 0} 页${d.hidden ? ' · 已移出列表' : ''}`
+    row.append(cb, text, meta)
+    list.appendChild(row)
+  }
+  const ok = $('#kb-picker-ok')
+  const cancel = $('#kb-picker-cancel')
+  let busy = false
+  picker.hidden = false
+  ok.disabled = false
+  return new Promise((resolve) => {
+    let finished = false
+    const done = (value) => {
+      if (finished) return
+      finished = true
+      picker.hidden = true
+      ok.removeEventListener('click', onOk)
+      cancel.removeEventListener('click', onCancel)
+      picker.removeEventListener('click', onBackdrop)
+      document.removeEventListener('keydown', onKey)
+      resolve(value)
+    }
+    const onOk = async () => {
+      if (busy) return
+      busy = true
+      ok.disabled = true
+      const docIds = [...list.querySelectorAll('input[type="checkbox"]:checked')].map((x) => x.value)
+      const r = await apiFetch('/api/knowledge/set', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ docId, docIds })
+      })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) {
+        busy = false
+        ok.disabled = false
+        toast(j.error || '保存知识库失败', 'error')
+        return
+      }
+      await loadState()
+      renderLibrary()
+      renderDocMeta()
+      toast(docIds.length ? `知识库已更新（${docIds.length} 份）` : '已清空知识库')
+      done(true)
+    }
+    const onCancel = () => done(false)
+    const onBackdrop = (e) => {
+      if (e.target === picker) done(false)
+    }
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        done(false)
+      }
+    }
+    ok.addEventListener('click', onOk)
+    cancel.addEventListener('click', onCancel)
+    picker.addEventListener('click', onBackdrop)
+    document.addEventListener('keydown', onKey)
+    ok.focus()
+  })
+}
+
 
 function resetViewer() {
   zoomPreviewZ = null
@@ -2942,16 +3240,27 @@ function bind() {
     if (e.target.closest('.meta-instr')) {
       e.stopPropagation()
       openInstrPop()
+    } else if (e.target.closest('.meta-kb')) {
+      e.stopPropagation()
+      openKbPop()
     }
   })
   $('#instr-clear')?.addEventListener('click', clearInstructions)
+  $('#kb-edit')?.addEventListener('click', () => {
+    if (S.doc) openKbPicker(S.doc.id)
+  })
+  $('#kb-clear')?.addEventListener('click', clearKnowledge)
   document.addEventListener('mousedown', (e) => {
-    const pop = $('#instr-pop')
-    if (!pop || pop.hidden) return
-    if (!pop.contains(e.target) && !e.target.closest('.meta-instr')) closeInstrPop()
+    const ip = $('#instr-pop')
+    if (ip && !ip.hidden && !ip.contains(e.target) && !e.target.closest('.meta-instr')) closeInstrPop()
+    const kp = $('#kb-pop')
+    if (kp && !kp.hidden && !kp.contains(e.target) && !e.target.closest('.meta-kb')) closeKbPop()
   })
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeInstrPop()
+    if (e.key === 'Escape') {
+      closeInstrPop()
+      closeKbPop()
+    }
   })
   const comp = $('#composer')
   comp?.addEventListener('pointerdown', (e) => {

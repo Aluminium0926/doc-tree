@@ -1,14 +1,15 @@
 /* 全局状态与版本常量（从 app.js 抽出，供各模块共享同一份 S） */
 export const EFFORT_IDS = ['low', 'high', 'max']
 export const EFFORT_LABELS = ['轻', '标准', '深度']
-export const UI_VERSION = 'v206'
-export const APP_VERSION = '1.4.11'
+export const UI_VERSION = 'v207'
+export const APP_VERSION = '1.5.0'
 console.log('[DocTree] UI', UI_VERSION)
 
 export const S = {
   cfg: null,
   docs: [],
   groups: [],
+  ocr: [],
   groupTarget: null,
   mergeFrom: null,
   instrMode: false,

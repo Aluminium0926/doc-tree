@@ -18,7 +18,8 @@ const { setHighlights, setInstruction } = await import('../lib/routes/ask.mjs')
 const { usage } = await import('../lib/routes/state.mjs')
 const { mergeGroups: mergeGroupsRoute } = await import('../lib/routes/groups.mjs')
 const { shortenNode } = await import('../lib/routes/nodes.mjs')
-const { execTool } = await import('../lib/context.mjs')
+const { execTool, buildAskMessages } = await import('../lib/context.mjs')
+const { ensureKnowledgeOcr, getOcrStatus } = await import('../lib/services/ocr.mjs')
 const desktopUsage = await import('../lib/usage.mjs')
 const mobileUsage = await import('../mobile/src/usage.js')
 const { appendUsage } = desktopUsage
@@ -749,6 +750,115 @@ try {
   ok('三页都超长时第三页按剩余预算截断并标明', r.includes('[第3页]') && r.includes('第 3 页文字过长') && r.includes('仅显示前'), r.slice(-200))
 } catch (e) {
   ok('10 异常：' + (e?.message || e), false, e?.stack)
+}
+
+/* ================= 11 知识库 ================= */
+console.log('\n=== 11 知识库：为文档/组勾选参考资料 ===')
+try {
+  for (const d of await store.listDocs()) await store.deleteDoc(d.id)
+  const t1 = 'a11001'
+  const t2 = 'a11002'
+  const s1 = 'a11003'
+  const s2 = 'a11004'
+  const t3 = 'a11005'
+  for (const id of [t1, t2, s1, s2, t3]) {
+    await saveDoc(id, '知识库文档-' + id, { pages: [{ no: 1, text: '知识库正文 ' + id }] })
+  }
+  const kg = await store.createGroup('知识库目标组', [t1, t2])
+  await store.updateTree(t1, (tree) => {
+    tree.nodes.b11001 = { id: 'b11001', docId: t1, question: '组树问题', answer: '组树回答', createdAt: 1 }
+    return tree
+  })
+
+  const r1 = await store.setKnowledge(t1, [s1, s2])
+  ok('为组设置知识库时返回全部组内目标', r1.targetIds.length === 2 && r1.targetIds.includes(t1) && r1.targetIds.includes(t2), JSON.stringify(r1))
+  const d1 = await store.getDoc(t1)
+  const d2 = await store.getDoc(t2)
+  const src1 = await store.getDoc(s1)
+  ok('组内所有文档写入同一知识库列表', d1.knowledge.length === 2 && d1.knowledge.includes(s1) && d1.knowledge.includes(s2) && d2.knowledge.length === 2, JSON.stringify({ d1: d1.knowledge, d2: d2.knowledge }))
+  ok('被参考文档仍是普通文档且自己的知识库为空', src1 && src1.knowledge === undefined && (await store.listDocs()).filter((d) => [s1, s2].includes(d.id)).every((d) => d.groupId === null))
+  ok('设置知识库不拆组也不合并源文档提问树', (await store.listGroups()).some((g) => g.id === kg.id) && Boolean((await store.getTree(t1)).nodes.b11001) && !(await store.getTree(s1)).nodes.b11001)
+
+  const rself = await store.setKnowledge(t3, [t3, t1, s1])
+  ok('知识库排除目标自身，允许引用其他文档', rself.knowledge.length === 2 && rself.knowledge.includes(t1) && rself.knowledge.includes(s1) && !rself.knowledge.includes(t3), JSON.stringify(rself))
+  const t3doc = await store.getDoc(t3)
+  const s1doc = await store.getDoc(s1)
+  const msgs = buildAskMessages({
+    doc: t3doc,
+    docs: [t3doc],
+    tree: { nodes: {} },
+    node: { docId: t3doc.id, question: '查知识库', anchor: { kind: 'doc', page: 1, quote: '' } },
+    knowledgeDocs: [s1doc]
+  })
+  const prompt = JSON.stringify(msgs)
+  ok('提示词列出知识库标题与检索说明', prompt.includes('【知识库') && prompt.includes('《知识库文档-' + s1 + '》') && prompt.includes('search_docs'), prompt.slice(0, 400))
+  ok('知识库没有混入当前文档组', !prompt.includes('【文档组（'))
+
+  const rremove = await store.removeKnowledgeSource(t2, s1)
+  const d1b = await store.getDoc(t1)
+  const d2b = await store.getDoc(t2)
+  ok('从组知识库移出一个来源时组内成员同步', rremove.knowledge.length === 1 && rremove.knowledge[0] === s2 && d1b.knowledge[0] === s2 && d2b.knowledge[0] === s2, JSON.stringify({ r: rremove.knowledge, d1: d1b.knowledge, d2: d2b.knowledge }))
+
+  await store.clearKnowledge(t3)
+  const t3b = await store.getDoc(t3)
+  ok('可以清空单个文档的知识库', Array.isArray(t3b.knowledge) && t3b.knowledge.length === 0)
+
+  await store.deleteDoc(s2)
+  const d1c = await store.getDoc(t1)
+  const d2c = await store.getDoc(t2)
+  ok('彻底删除被参考文档时从所有知识库同步移除', d1c.knowledge.length === 0 && d2c.knowledge.length === 0, JSON.stringify({ d1: d1c.knowledge, d2: d2c.knowledge }))
+} catch (e) {
+  ok('11 异常：' + (e?.message || e), false, e?.stack)
+}
+
+/* ================= 12 知识库 OCR ================= */
+console.log('\n=== 12 知识库扫描页 OCR 写回 ===')
+try {
+  await setCfg({ pageImage: 'never', apiFormat: 'openai', baseUrl: 'https://api.deepseek.com/v1' })
+  const ocrId = 'a12001'
+  const targetId = 'a12002'
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  await store.saveFile(ocrId, '.png', png)
+  await store.saveDoc({
+    id: ocrId,
+    title: '扫描知识库',
+    kind: 'image',
+    ext: '.png',
+    pages: [{ no: 1, text: '' }],
+    summary: '扫描摘要',
+    hash: 'h-ocr-a12001',
+    hidden: false,
+    bytes: png.length,
+    createdAt: Date.now(),
+    updatedAt: Date.now()
+  })
+  await saveDoc(targetId, 'OCR 目标文档', { pages: [{ no: 1, text: '目标正文' }] })
+  await store.setKnowledge(targetId, [ocrId])
+  const origFetch = globalThis.fetch
+  let ocrCalls = 0
+  globalThis.fetch = async () => {
+    ocrCalls++
+    return new Response(JSON.stringify({ choices: [{ message: { content: 'OCR识别出的扫描页文字，足够长用于检索验证。' } }] }), {
+      headers: { 'content-type': 'application/json' }
+    })
+  }
+  try {
+    ensureKnowledgeOcr([ocrId])
+    let doc
+    for (let i = 0; i < 150; i++) {
+      doc = await store.getDoc(ocrId)
+      if (doc?.pages?.[0]?.ocr) break
+      await new Promise((r) => setTimeout(r, 20))
+    }
+    ok('知识库扫描图片会自动 OCR', doc?.pages?.[0]?.ocr === true && String(doc.pages[0].text).includes('OCR识别出的扫描页文字'), JSON.stringify(doc?.pages?.[0]))
+    ok('OCR 只调用一次模型', ocrCalls === 1, String(ocrCalls))
+    ok('OCR 状态可查询', getOcrStatus().some((x) => x.docId === ocrId && x.status === 'done'), JSON.stringify(getOcrStatus()))
+  } finally {
+    globalThis.fetch = origFetch
+  }
+  await store.clearKnowledge(targetId)
+} catch (e) {
+  ok('12 异常：' + (e?.message || e), false, e?.stack)
 }
 
 await rm(DATA, { recursive: true, force: true }).catch(() => {})

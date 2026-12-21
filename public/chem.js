@@ -477,7 +477,8 @@ const cleanMeta = (s) => {
  */
 // Fischer 用「一个单位」做网格：竖键（相邻碳之间、首尾到端基）与横键都等于 unit，
 // 这样横竖等长，看起来才是教科书那种方格网。
-const FISCHER_UNIT = 58
+// 紧凑网格：横竖键都取 40（原 58 太长，与课件的短键 Fischer 投影不一致）。
+const FISCHER_UNIT = 40
 const FISCHER_PAD = 12
 const FISCHER_CAP = 20
 
