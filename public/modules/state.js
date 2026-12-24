@@ -16,6 +16,7 @@ export const S = {
   webSearch: false,
   abort: null,
   selecting: false,
+  kbTarget: null,
   selected: new Set(),
   collapsedGroups: new Set(JSON.parse(localStorage.getItem('dt:collapsedGroups') || '[]')),
   doc: null,

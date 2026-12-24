@@ -11,7 +11,7 @@
     "app": "electron .",
     "mock": "node scripts/mock-llm.mjs",
     "test": "npm run test:api && npm run test:ui && npm run test:mobile",
-    "test:api": "node --test scripts/test-tree-write.mjs scripts/test-kb-retrieval.mjs && node scripts/test-api.mjs && node scripts/test-v204-api.mjs && node scripts/test-v204-model.mjs",
+    "test:api": "node --test scripts/test-tree-write.mjs scripts/test-kb-retrieval.mjs scripts/test-word-math.mjs scripts/test-safe-text.mjs && node scripts/test-api.mjs && node scripts/test-v204-api.mjs && node scripts/test-v204-model.mjs",
     "test:ui": "node scripts/test-ui.mjs && node scripts/test-ui-v204.mjs",
     "test:mobile": "node scripts/test-mobile.mjs",
     "e2e": "node scripts/e2e.mjs",
@@ -23,6 +23,7 @@
   "dependencies": {
     "@napi-rs/canvas": "^1.2.0",
     "@pdf-lib/fontkit": "^1.1.1",
+    "@xmldom/xmldom": "^0.8.15",
     "jszip": "^3.10.2",
     "mammoth": "^1.13.0",
     "marked": "^18.1.3",

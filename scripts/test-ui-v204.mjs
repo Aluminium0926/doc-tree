@@ -768,23 +768,26 @@ try {
   await page.waitForSelector('.kb-menu button', { timeout: 5000 })
   ok('右键文档出现“添加知识库”', (await page.$eval('.kb-menu button', (el) => el.textContent)) === '添加知识库')
   await page.click('.kb-menu button')
-  await page.waitForSelector('#kb-picker:not([hidden])', { timeout: 5000 })
-  const picker1 = await page.evaluate((hostId) => ({
-    title: document.querySelector('#kb-picker-title')?.textContent,
-    hint: document.querySelector('#kb-picker-hint')?.textContent || '',
-    values: [...document.querySelectorAll('#kb-picker-list input[type="checkbox"]')].map((x) => x.value),
-    labels: [...document.querySelectorAll('#kb-picker-list .kb-pick-title')].map((x) => x.textContent),
-    excludesHost: ![...document.querySelectorAll('#kb-picker-list input[type="checkbox"]')].some((x) => x.value === hostId)
+  await waitFor(async () => page.evaluate(async (hostId) => {
+    const { S } = await import('/modules/state.js')
+    return S.selecting === true && S.kbTarget === hostId && !document.querySelector('#group-bar')?.hidden
+  }, kbHost), 5000)
+  const kbMode = await page.evaluate((hostId) => ({
+    header: document.querySelector('.lib-sel-head')?.textContent || '',
+    hostExcluded: !document.querySelector(`.doc-item[data-id="${hostId}"]`),
+    nameHidden: Boolean(document.querySelector('#group-name')?.hidden),
+    saveText: document.querySelector('#group-create')?.textContent || '',
+    hasCheckboxes: document.querySelectorAll('.doc-item.selecting .doc-check').length >= 2
   }), kbHost)
-  ok('打开勾选其他文档的界面', picker1.title === '添加知识库' && picker1.excludesHost && picker1.labels.includes('kb-1') && picker1.labels.includes('kb-2'), JSON.stringify(picker1))
-  await page.evaluate((ids) => {
-    for (const cb of document.querySelectorAll('#kb-picker-list input[type="checkbox"]')) if (ids.includes(cb.value)) cb.checked = true
-  }, [kb1, kb2])
-  await page.click('#kb-picker-ok')
+  ok('右键后在左侧文档库直接进入勾选模式', kbMode.header.includes('勾选知识库文档') && kbMode.hostExcluded && kbMode.nameHidden && kbMode.saveText === '保存知识库' && kbMode.hasCheckboxes, JSON.stringify(kbMode))
+  await page.click(`.doc-item[data-id="${kb1}"]`)
+  await page.click(`.doc-item[data-id="${kb2}"]`)
+  ok('左侧勾选两份后底部计数正确', (await page.$eval('#group-bar-count', (el) => el.textContent)) === '已选 2 份')
+  await page.click('#group-create')
   await waitFor(async () => page.evaluate(async (hostId) => {
     const { S } = await import('/modules/state.js')
     const host = S.docs.find((d) => d.id === hostId)
-    return Array.isArray(host?.knowledge) && host.knowledge.length === 2 && document.querySelector('#doc-meta')?.textContent.includes('知识库 2')
+    return S.selecting === false && Array.isArray(host?.knowledge) && host.knowledge.length === 2 && document.querySelector('#doc-meta')?.textContent.includes('知识库 2')
   }, kbHost), 8000)
   const afterSet = await page.evaluate((hostId) => ({
     meta: document.querySelector('#doc-meta')?.textContent || '',
@@ -809,18 +812,18 @@ try {
   }))
   ok('单击徽标显示当前知识库来源', pop1.items === 2 && pop1.titles.includes('kb-1') && pop1.titles.includes('kb-2'), JSON.stringify(pop1))
   await page.click('#kb-edit')
-  await page.waitForSelector('#kb-picker:not([hidden])', { timeout: 5000 })
-  const prechecked = await page.evaluate(() => [...document.querySelectorAll('#kb-picker-list input[type="checkbox"]:checked')].map((x) => x.value).sort())
-  ok('修改界面预先勾选已有来源', prechecked.length === 2 && prechecked.includes(kb1) && prechecked.includes(kb2), JSON.stringify(prechecked))
-  await page.evaluate((id) => {
-    const cb = [...document.querySelectorAll('#kb-picker-list input[type="checkbox"]')].find((x) => x.value === id)
-    if (cb) cb.checked = true
-  }, kb3)
-  await page.click('#kb-picker-ok')
+  await waitFor(async () => page.evaluate(async (hostId) => {
+    const { S } = await import('/modules/state.js')
+    return S.selecting === true && S.kbTarget === hostId
+  }, kbHost), 5000)
+  const prechecked = await page.evaluate((ids) => ids.filter((id) => document.querySelector(`.doc-item[data-id="${id}"] .doc-check.on`)), [kb1, kb2, kb3])
+  ok('修改知识库时左侧预先勾选已有来源', prechecked.length === 2 && prechecked.includes(kb1) && prechecked.includes(kb2), JSON.stringify(prechecked))
+  await page.click(`.doc-item[data-id="${kb3}"]`)
+  await page.click('#group-create')
   await waitFor(async () => page.evaluate(async (hostId) => {
     const { S } = await import('/modules/state.js')
     const host = S.docs.find((d) => d.id === hostId)
-    return Array.isArray(host?.knowledge) && host.knowledge.length === 3 && document.querySelector('#doc-meta')?.textContent.includes('知识库 3')
+    return S.selecting === false && Array.isArray(host?.knowledge) && host.knowledge.length === 3 && document.querySelector('#doc-meta')?.textContent.includes('知识库 3')
   }, kbHost), 8000)
   ok('修改知识库后补选来源生效', (await page.$eval('#doc-meta', (el) => el.textContent)).includes('知识库 3'))
 
@@ -844,13 +847,23 @@ try {
   }, targetGroup.json.group.id)
   await page.waitForSelector('.kb-menu button', { timeout: 5000 })
   await page.click('.kb-menu button')
-  await page.waitForSelector('#kb-picker:not([hidden])', { timeout: 5000 })
-  ok('右键组标题打开同一勾选界面并标注组名', (await page.$eval('#kb-picker-hint', (el) => el.textContent)).includes('知识库目标组'))
-  await page.evaluate((id) => {
-    const cb = [...document.querySelectorAll('#kb-picker-list input[type="checkbox"]')].find((x) => x.value === id)
-    if (cb) cb.checked = true
-  }, kb1)
-  await page.click('#kb-picker-ok')
+  await waitFor(async () => page.evaluate(async (gid) => {
+    const { S } = await import('/modules/state.js')
+    const group = S.groups.find((g) => g.id === gid)
+    return S.selecting === true && Boolean(group?.docIds?.includes(S.kbTarget))
+  }, targetGroup.json.group.id), 5000)
+  const groupMode = await page.evaluate(async ({ gid }) => {
+    const { S } = await import('/modules/state.js')
+    const group = S.groups.find((g) => g.id === gid)
+    return {
+      header: document.querySelector('.lib-sel-head')?.textContent || '',
+      targetsExcluded: group.docIds.every((id) => !document.querySelector(`.doc-item[data-id="${id}"]`)),
+      selected: [...S.selected]
+    }
+  }, { gid: targetGroup.json.group.id })
+  ok('右键组标题在左侧勾选并标注组名', groupMode.header.includes('知识库目标组') && groupMode.targetsExcluded && groupMode.selected.length === 0, JSON.stringify(groupMode))
+  await page.click(`.doc-item[data-id="${kb1}"]`)
+  await page.click('#group-create')
   await waitFor(async () => page.evaluate(async ({ gid, sourceId }) => {
     const r = await fetch('/api/state')
     const j = await r.json()
@@ -868,14 +881,15 @@ try {
   }, kb4)
   await page.waitForSelector('.kb-menu button', { timeout: 5000 })
   await page.click('.kb-menu button')
-  await page.waitForSelector('#kb-picker:not([hidden])', { timeout: 5000 })
-  const groupPre = await page.evaluate(() => [...document.querySelectorAll('#kb-picker-list input[type="checkbox"]:checked')].map((x) => x.value))
-  ok('右键组内文档时修改界面共用整组已有来源', groupPre.includes(kb1), JSON.stringify(groupPre))
-  await page.evaluate((id) => {
-    const cb = [...document.querySelectorAll('#kb-picker-list input[type="checkbox"]')].find((x) => x.value === id)
-    if (cb) cb.checked = true
-  }, kb2)
-  await page.click('#kb-picker-ok')
+  await waitFor(async () => page.evaluate(async (gid) => {
+    const { S } = await import('/modules/state.js')
+    const group = S.groups.find((g) => g.id === gid)
+    return S.selecting === true && Boolean(group?.docIds?.includes(S.kbTarget))
+  }, targetGroup.json.group.id), 5000)
+  const groupPre = await page.evaluate((ids) => ids.filter((id) => document.querySelector(`.doc-item[data-id="${id}"] .doc-check.on`)), [kb1, kb2])
+  ok('右键组内文档时左侧共用整组已有来源', groupPre.length === 1 && groupPre[0] === kb1, JSON.stringify(groupPre))
+  await page.click(`.doc-item[data-id="${kb2}"]`)
+  await page.click('#group-create')
   await waitFor(async () => page.evaluate(async ({ gid, a, b }) => {
     const r = await fetch('/api/state')
     const j = await r.json()
@@ -919,8 +933,9 @@ try {
   await page.waitForSelector(refs)
   ok('相互引用双方仍可见', await page.evaluate(ids => ids.every(id =>
     document.querySelector(`.doc-item[data-id="${id}"]`) && document.querySelector(`.kb-refs[data-target="${id}"]:not([open])`)), [kbHost,kb1]))
-  await page.click(refs + ' summary')
-  await page.click(refs + ' button')
+  await page.evaluate((sel) => document.querySelector(sel + ' summary')?.click(), refs)
+  await page.waitForFunction((sel) => Boolean(document.querySelector(sel)?.open), {}, refs)
+  await page.evaluate((sel) => document.querySelector(sel + ' button')?.click(), refs)
   ok('点击引用打开来源', await waitFor(() => page.evaluate(async ids => ids.includes((await import('/modules/state.js')).S.doc?.id), [kb1,kb2])))
 } catch (e) {
   ok('11 异常：' + (e?.message || e), false, e?.stack)

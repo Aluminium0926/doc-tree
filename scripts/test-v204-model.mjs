@@ -407,6 +407,24 @@ try {
 } catch (e) {
   ok('09 异常：' + (e?.message || e), false, e?.stack)
 }
+
+/* ================= 10 请求 JSON 清理孤立代理字符 ================= */
+console.log('\n=== 10 请求 JSON 清理孤立代理字符 ===')
+try {
+  await setCfg({ effort: 'high', baseUrl: 'https://api.deepseek.com/v1', apiFormat: 'openai', pageImage: 'never' })
+  let raw = ''
+  globalThis.fetch = async (url, opts = {}) => {
+    raw = String(opts.body || '')
+    return Response.json({ choices: [{ message: { content: 'ok' } }] })
+  }
+  await llm.chat([{ role: 'user', content: '前\uD83D后 𝑥' }], { maxTokens: 20 })
+  const sent = JSON.parse(raw)
+  const text = sent.messages?.[0]?.content || ''
+  ok('孤立高代理字符发送前被替换', !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(text) && text.includes('\uFFFD'), JSON.stringify(text))
+  ok('合法代理对（数学符号）保持完整', text.includes('𝑥'), JSON.stringify(text))
+} catch (e) {
+  ok('10 异常：' + (e?.message || e), false, e?.stack)
+}
 globalThis.fetch = origFetch
 
 await rm(DATA, { recursive: true, force: true }).catch(() => {})

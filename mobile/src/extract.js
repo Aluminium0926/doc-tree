@@ -54,7 +54,8 @@ async function extractPdf(buf) {
       if (item.str) text += item.str
       if (item.hasEOL) text += '\n'
     }
-    pages.push({ no: n, text: normalize(text) })
+    const { width: w, height: h } = page.getViewport({ scale: 1 })
+    pages.push({ no: n, text: normalize(text), w, h })
   }
   return { kind: 'pdf', pages }
 }
@@ -91,9 +92,12 @@ async function extractPptx(buf) {
 
 async function extractDocx(buf) {
   if (!window.mammoth) await loadScript(VENDOR + 'mammoth.browser.min.js')
-  const r = await window.mammoth.extractRawText({ arrayBuffer: buf })
+  if (!window.JSZip) await loadScript(VENDOR + 'jszip.min.js')
+  const { prepareWord } = await import('./word-math.mjs')
+  const word = await prepareWord(buf, window.JSZip, DOMParser, XMLSerializer)
+  const r = await window.mammoth.extractRawText({ arrayBuffer: word.buf })
   const text = normalize(r.value || '')
-  return { kind: 'docx', pages: [{ no: 1, text }] }
+  return { kind: 'docx', pages: [{ no: 1, text, wordMath: !!word.math }] }
 }
 
 async function extractImage(buf) {

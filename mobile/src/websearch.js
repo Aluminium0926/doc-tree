@@ -1,4 +1,5 @@
 // 移动端：DeepSeek 官方 Search / Fetch API（按次计费）
+import { safeSlice } from './context.mjs'
 const SEARCH_PATH = '/v1/tools/search'
 const FETCH_PATH = '/v1/tools/fetch'
 
@@ -65,7 +66,7 @@ export async function searchWeb(cfg, args) {
   if (!query) throw new Error('web_search 缺少 query')
   const count = Math.max(1, Math.min(10, Number(args?.count) || 5))
   const data = await postJson(originOf(cfg.baseUrl) + SEARCH_PATH, cfg.apiKey, {
-    query: query.slice(0, 128),
+    query: safeSlice(query, 0, 128),
     count,
     need_content: true
   })
@@ -76,7 +77,7 @@ export async function searchWeb(cfg, args) {
     date: r.date || '',
     snippet: r.snippet || '',
     summary: r.summary || '',
-    content: String(r.content || '').slice(0, 6000)
+    content: safeSlice(r.content || '', 0, 6000)
   }))
   return { results, sources: results.map((r) => ({ url: r.url, title: r.title || r.url })).filter((x) => x.url) }
 }
@@ -88,7 +89,7 @@ export async function fetchWeb(cfg, args) {
   return {
     title: data?.title || '',
     url,
-    content: String(data?.content || '').slice(0, 12000),
+    content: safeSlice(data?.content || '', 0, 12000),
     sources: [{ url, title: data?.title || url }]
   }
 }

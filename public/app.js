@@ -7,7 +7,7 @@ import { readSSE } from './modules/sse.js'
 import { S, EFFORT_IDS, EFFORT_LABELS, UI_VERSION, APP_VERSION, RELEASES_API, RELEASES_PAGE } from './modules/state.js'
 import { toast, setStatus, uiConfirm, confirmRemove, updateChip, paintRange, readImageForAsk, autoGrowComposer } from './modules/ui.js'
 import { openSearch, closeSearch, bindSearch, setSearchDeps } from './modules/search.js'
-import { renderTree, appendNodeEl, refreshNodeEl, syncTreeMeta, locate, syncTreeGap, setTreeDeps } from './modules/tree.js'
+import { parkTree, treeAnchor, restoreTree, renderTree, appendNodeEl, refreshNodeEl, syncTreeMeta, locate, syncTreeGap, setTreeDeps } from './modules/tree.js'
 
 // 静态资源基址：兼容「根路径」和「子路径部署」（如 GitHub Pages /doc-tree/）
 const VENDOR = new URL('./vendor/', import.meta.url).href
@@ -35,6 +35,7 @@ let refitTimer = 0
 let resizeTimer = 0
 let buildingPdf = false
 const renderTasks = new WeakMap()
+const pageResources = new WeakMap()
 const DEFAULT_LEFT = 244
 const DEFAULT_RIGHT = 460
 
@@ -210,6 +211,7 @@ async function init() {
   else setLeftCollapsed(savedLeft === '1', false)
   if (await loadStateWithRetry()) {
     renderLibrary()
+    if (S.docs.some(d => !d.hidden && d.kind === 'pdf')) preparePdf().catch(() => {})
     maybeWelcome()
   }
   const qs = new URLSearchParams(location.search)
@@ -398,6 +400,7 @@ async function relayoutPages() {
       el.style.width = d.w + 'px'
       el.style.height = d.h + 'px'
       const layer = el.querySelector('.textLayer')
+      if (!layer) continue
       layer.style.width = d.w + 'px'
       layer.style.height = d.h + 'px'
       const canvas = el.querySelector('canvas')
@@ -581,6 +584,24 @@ function renderLibrary() {
     box.append(list)
   }
   const groups = S.groups || []
+
+  // 正在为文档/组勾选知识库：沿用建组的左侧勾选交互
+  if (S.kbTarget) {
+    const target = byId.get(S.kbTarget)
+    const g = groups.find((x) => (x.docIds || []).includes(S.kbTarget))
+    const head = document.createElement('div')
+    head.className = 'lib-sel-head'
+    head.textContent = g
+      ? `为组「${g.name}」勾选知识库文档`
+      : `为《${target?.title || '当前文档'}》勾选知识库文档`
+    box.appendChild(head)
+    const excluded = new Set(g ? g.docIds : [S.kbTarget])
+    for (const d of visible) {
+      if (excluded.has(d.id)) continue
+      box.appendChild(docRow(d, false))
+    }
+    return
+  }
 
   // 正在为某个组挑选文档：平铺所有候选（含其他组里的）
   if (S.groupTarget) {
@@ -849,7 +870,7 @@ function openKbMenu(anchor, docId) {
   }, 0)
   btn.addEventListener('click', async () => {
     close()
-    await openKbPicker(docId)
+    startKbSelecting(docId)
   })
 }
 
@@ -858,11 +879,30 @@ function updateGroupBar() {
   const c = $('#group-bar-count')
   if (c) c.textContent = `已选 ${n} 份`
   const btn = $('#group-create')
-  if (btn) btn.disabled = n < (S.groupTarget ? 1 : 2)
+  if (btn) btn.disabled = n < (S.kbTarget ? 0 : S.groupTarget ? 1 : 2)
+}
+
+function startKbSelecting(docId) {
+  closeKbPop()
+  S.mergeFrom = null
+  S.groupTarget = null
+  S.kbTarget = docId
+  S.selecting = true
+  S.selected = new Set(knowledgeDocsFor(docId).map((d) => d.id))
+  const bar = $('#group-bar')
+  if (bar) bar.hidden = false
+  const nameInput = $('#group-name')
+  if (nameInput) nameInput.hidden = true
+  const createBtn = $('#group-create')
+  if (createBtn) createBtn.textContent = '保存知识库'
+  $('#btn-group')?.classList.remove('on')
+  updateGroupBar()
+  renderLibrary()
 }
 
 function startSelecting(targetId = null) {
   S.mergeFrom = null
+  S.kbTarget = null
   S.selecting = true
   S.groupTarget = targetId || null
   S.selected = new Set()
@@ -880,6 +920,7 @@ function startSelecting(targetId = null) {
 function cancelSelecting() {
   S.selecting = false
   S.groupTarget = null
+  S.kbTarget = null
   S.selected = new Set()
   const bar = $('#group-bar')
   if (bar) bar.hidden = true
@@ -893,6 +934,22 @@ function cancelSelecting() {
 
 async function createGroupFromSelection() {
   const ids = [...S.selected]
+  const kbTarget = S.kbTarget
+  if (kbTarget) {
+    const r = await apiFetch('/api/knowledge/set', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ docId: kbTarget, docIds: ids })
+    })
+    const j = await r.json().catch(() => ({}))
+    if (!r.ok) return toast(j.error || '保存知识库失败', 'error')
+    cancelSelecting()
+    await loadState()
+    renderLibrary()
+    renderDocMeta()
+    toast(ids.length ? `知识库已更新（${ids.length} 份）` : '已清空知识库')
+    return
+  }
   if (!ids.length) return toast('先选文档')
   const target = S.groupTarget
   if (target) {
@@ -1206,104 +1263,14 @@ async function clearKnowledge() {
   toast('已清空知识库')
 }
 
-function openKbPicker(docId) {
-  if (!S.doc && !docId) return
-  const picker = $('#kb-picker')
-  if (!picker) return
-  closeKbPop()
-  const targetIds = knowledgeTargetIds(docId)
-  const targetSet = new Set(targetIds)
-  const group = (S.groups || []).find((g) => (g.docIds || []).includes(docId))
-  const targetDoc = (S.docs || []).find((d) => d.id === docId)
-  const selected = new Set(knowledgeDocsFor(docId).map((d) => d.id))
-  const choices = (S.docs || []).filter((d) => !targetSet.has(d.id))
-  $('#kb-picker-title').textContent = '添加知识库'
-  $('#kb-picker-hint').textContent = group
-    ? `为组「${group.name}」勾选知识库文档，组内 ${targetIds.length} 份文档共用。`
-    : `为《${targetDoc?.title || '当前文档'}》勾选知识库文档（只供模型查资料，不合并提问树）。`
-  const list = $('#kb-picker-list')
-  list.innerHTML = ''
-  if (!choices.length) {
-    const empty = document.createElement('div')
-    empty.className = 'kb-pick-empty'
-    empty.textContent = '没有其他可添加的文档'
-    list.appendChild(empty)
-  }
-  for (const d of choices) {
-    const row = document.createElement('label')
-    row.className = 'kb-pick'
-    const cb = document.createElement('input')
-    cb.type = 'checkbox'
-    cb.value = d.id
-    cb.checked = selected.has(d.id)
-    const text = document.createElement('span')
-    text.className = 'kb-pick-title'
-    text.textContent = d.title
-    const meta = document.createElement('small')
-    meta.textContent = `${(d.kind || '').toUpperCase()} · ${d.pages || 0} 页${d.hidden ? ' · 已移出列表' : ''}`
-    row.append(cb, text, meta)
-    list.appendChild(row)
-  }
-  const ok = $('#kb-picker-ok')
-  const cancel = $('#kb-picker-cancel')
-  let busy = false
-  picker.hidden = false
-  ok.disabled = false
-  return new Promise((resolve) => {
-    let finished = false
-    const done = (value) => {
-      if (finished) return
-      finished = true
-      picker.hidden = true
-      ok.removeEventListener('click', onOk)
-      cancel.removeEventListener('click', onCancel)
-      picker.removeEventListener('click', onBackdrop)
-      document.removeEventListener('keydown', onKey)
-      resolve(value)
-    }
-    const onOk = async () => {
-      if (busy) return
-      busy = true
-      ok.disabled = true
-      const docIds = [...list.querySelectorAll('input[type="checkbox"]:checked')].map((x) => x.value)
-      const r = await apiFetch('/api/knowledge/set', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ docId, docIds })
-      })
-      const j = await r.json().catch(() => ({}))
-      if (!r.ok) {
-        busy = false
-        ok.disabled = false
-        toast(j.error || '保存知识库失败', 'error')
-        return
-      }
-      await loadState()
-      renderLibrary()
-      renderDocMeta()
-      toast(docIds.length ? `知识库已更新（${docIds.length} 份）` : '已清空知识库')
-      done(true)
-    }
-    const onCancel = () => done(false)
-    const onBackdrop = (e) => {
-      if (e.target === picker) done(false)
-    }
-    const onKey = (e) => {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        done(false)
-      }
-    }
-    ok.addEventListener('click', onOk)
-    cancel.addEventListener('click', onCancel)
-    picker.addEventListener('click', onBackdrop)
-    document.addEventListener('keydown', onKey)
-    ok.focus()
-  })
-}
-
-
 function resetViewer() {
+  ++docOpenSeq
+  originalDoc = originalRevision = null
+  endDocSwitch()
+  viewRestoring = false
+  retireViewer(false)
+  for (const entry of recentViews.values()) disposeView(entry)
+  recentViews.clear()
   zoomPreviewZ = null
   const _pv = document.getElementById('pages')
   if (_pv) _pv.style.zoom = ''
@@ -1368,30 +1335,166 @@ function finishTask(task) {
   if (S.doc && task.treeKey === currentTreeKey()) syncTaskButtons()
 }
 
+// Cache rendered surfaces only. Always read the current tree, highlights and metadata.
+const recentViews = new Map()
+const pixelBudget = 16 * 1024 * 1024
+let viewerWorker
+let originalDoc
+let originalRevision
+function disposeView(entry) {
+  entry.parked?.root?.remove()
+  entry.io?.disconnect()
+  for (const c of entry.fragment?.querySelectorAll("canvas") || []) c.width = 0
+  entry.pdf?.destroy().catch(() => {})
+}
+function retireViewer(keep = true) {
+  const pages = $('#pages')
+  const doc = S.doc
+  const entry = { pdf: S.pdf, io: S.pdfIO, base: S.baseScale, zoom: S.zoom,
+    width: $('#page-scroll').clientWidth, dpr: devicePixelRatio, pixels: 0 }
+  entry.io?.disconnect()
+  S.pdfIO = null
+  const incomplete = buildingPdf === entry.pdf
+  if (incomplete) buildingPdf = false
+  if (!keep || !doc || !pages.firstChild || (entry.pdf && !entry.io)) return disposeView(entry)
+  if (doc.kind === 'pdf') {
+    if (!entry.pdf || !entry.io || incomplete || relayoutBusy || rotationNow() ||
+        pages.childElementCount !== entry.pdf.numPages) return disposeView(entry)
+    const bounds = $('#page-scroll').getBoundingClientRect()
+    for (const c of pages.querySelectorAll('canvas')) {
+      if (!c.width) continue
+      const rect = c.getBoundingClientRect()
+      if (renderTasks.has(c) || c.parentElement.dataset.drawn !== '1') {
+        if (rect.bottom > bounds.top && rect.top < bounds.bottom) return disposeView(entry)
+        renderTasks.get(c)?.cancel()
+        c.parentElement.dataset.drawn = '0'
+        c.width = c.height = 0
+        continue
+      }
+      if (rect.bottom < bounds.top - 900 || rect.top > bounds.bottom + 900) {
+        c.width = c.height = 0
+        c.parentElement.dataset.drawn = '0'
+        pageResources.get(c)?.cleanup()
+        continue
+      }
+      entry.pixels += c.width * c.height
+    }
+  } else if (doc.kind === 'docx' || doc.kind === 'text' || doc.kind === 'image') {
+    entry.text = doc.pages?.[0]?.text
+    if (doc.kind === 'image') {
+      const img = pages.querySelector('img')
+      if (!img?.naturalWidth) return
+      entry.pixels = img.naturalWidth * img.naturalHeight
+    }
+  } else return
+  if (entry.pixels > pixelBudget || pages.childElementCount > 1500 || pages.getElementsByTagName('*').length > 20000) return disposeView(entry)
+  entry.fragment = document.createDocumentFragment()
+  while (pages.firstChild) entry.fragment.appendChild(pages.firstChild)
+  entry.highlights = JSON.stringify(S.highlights)
+  if (originalDoc?.id === doc.id && originalRevision && doc.pages.length <= 1500 &&
+      doc.pages.reduce((sum, p) => sum + (p.text?.length || 0), 0) <= 3000000) {
+    entry.snapshot = originalDoc
+    entry.revision = originalRevision
+  }
+  entry.hash = doc.hash
+  entry.kind = doc.kind
+  entry.parked = parkTree()
+  recentViews.set(doc.id, entry)
+}
+function restoreSurface(doc, seq, viewerWidth) {
+  const entry = recentViews.get(doc.id)
+  recentViews.delete(doc.id)
+  let pixels = 0
+  let count = 0
+  for (const [key, item] of [...recentViews].reverse()) {
+    pixels += item.pixels
+    count++
+    if (pixels > pixelBudget || count > 3) {
+      recentViews.delete(key)
+      disposeView(item)
+    }
+  }
+  if (!entry) return false
+  if (entry.kind !== doc.kind || entry.hash !== doc.hash || entry.zoom !== S.zoom ||
+      (entry.pdf ? entry.width !== viewerWidth || entry.dpr !== devicePixelRatio ||
+        !entry.fragment.querySelector('.page[data-page="'+(S.views[doc.id]?.page || 1)+'"][data-drawn="1"]')
+        : entry.text !== doc.pages?.[0]?.text)) {
+    disposeView(entry)
+    return false
+  }
+  if (entry.pdf) {
+    S.pdf = entry.pdf
+    S.pdfIO = entry.io
+    S.baseScale = entry.base
+    pdfOwner = {docId: doc.id, seq, pdf: S.pdf}
+    for (const el of entry.fragment.children) {
+      if (el.dataset.drawn === '1') el.dataset.openSeq = String(seq)
+      else entry.io.observe(el)
+    }
+  }
+  $('#pages').append(entry.fragment)
+  if (entry.pdf) {
+    if (entry.highlights !== JSON.stringify(S.highlights)) renderHighlights()
+    scheduleHeal(150)
+  }
+  return true
+}
+
+// Local timings only. No filenames, document IDs or content.
+const switchTimes = []
+window.addEventListener('keydown', e => {
+  if (!e.altKey || !e.shiftKey || e.code !== 'KeyD' || e.repeat) return
+  e.preventDefault()
+  const latest = switchTimes.slice(-5).reverse().join('\n\n')
+  window.alert('DocTree · 切换诊断 D12（毫秒，最近记录在前）\n\n' + (latest || '尚无记录'))
+})
+
 async function openDoc(id) {
+  const start = performance.now()
   const seq = ++docOpenSeq
   if (S.doc) {
     const prevId = S.doc.id
-    saveViewState(prevId)
+    if (!buildingPdf && !viewRestoring) saveViewState(prevId)
     // 切走前先把上一份文档待保存的高亮提交掉，快照在编辑时就已冻结。
     await flushHighlightSave(prevId)
   }
-  beginDocSwitch()
+  if (seq !== docOpenSeq) return
+  const saved = performance.now()
+  clearTimeout(viewSaveTimer)
+  if (!recentViews.has(id)) beginDocSwitch()
   viewRestoring = true
-  setStatus('加载中…')
-  const r = await apiFetch(`/api/doc/${id}`).then((x) => x.json())
+  const cached = recentViews.get(id)
+  if (!cached) setStatus('加载中…')
+  // Parse the PDF concurrently with loading the document metadata and question tree.
+  const pendingPdf = !cached && S.doc?.id !== id && S.docs.find(d=>d.id===id)?.kind === 'pdf'
+    ? loadPdf(id,seq).catch(error=>({error})) : null
+  const headers = window.DT_LOCAL ? {} : {'x-doctree-revision': cached?.revision || 'initial'}
+  const r = await apiFetch(`/api/doc/${id}`, { headers }).then(x => x.json()).catch(e => ({error: e.message}))
+  if (pendingPdf && (seq !== docOpenSeq || r.doc?.kind !== 'pdf' || r.error)) {
+    pendingPdf.then(pdf => pdf?.destroy?.()).catch(()=>{})
+  }
+  if (r.unchanged && cached?.snapshot && cached.revision === r.revision) r.doc = cached.snapshot
   if (seq !== docOpenSeq) return // 用户又点了别的文档，这次结果作废
-  if (r.error) {
+  if (r.error || !r.doc) {
     viewRestoring = false
     endDocSwitch()
     toast(r.error)
     setStatus('')
     return
   }
+  const loaded = performance.now()
   const savedView = S.views[id] || null
+  const viewerWidth = $('#page-scroll').clientWidth
+  retireViewer()
   pdfOwner = null
   S.pdf = null
-  S.doc = r.doc
+  originalRevision = r.revision
+  originalDoc = r.revision ? r.doc : null
+  // Page text is read-only. Keep mutable metadata separate from the cached response.
+  if (originalDoc) {
+    const {pages, ...meta} = originalDoc
+    S.doc = {...structuredClone(meta), pages}
+  } else S.doc = r.doc
   S.tree = r.tree || { nodes: {} }
   S.highlights = Array.isArray(S.doc.highlights) ? S.doc.highlights : []
   S.rotation = 0
@@ -1404,19 +1507,54 @@ async function openDoc(id) {
   $('#doc-title').textContent = S.doc.title
   renderDocMeta()
   $('#hint').hidden = true
-  renderLibrary()
-  renderTree({ preserve: false })
+  if (cached && !S.selecting && !S.groupTarget && !S.mergeFrom) {
+    for (const row of document.querySelectorAll('#doc-list .doc-item[data-id]')) {
+      row.classList.toggle('active', row.dataset.id === id)
+    }
+  } else renderLibrary()
+  const layout = performance.now()
+  renderTree({ preserve: false, focusId: savedView?.treeAnchor?.id, parked: recentViews.get(id)?.parked })
+  const treeReady = performance.now()
   $('#pages').innerHTML = ''
   updateZoomLabel()
-  if (S.doc.kind === 'pdf') await renderPdf(seq)
-  else if (S.doc.kind === 'image') await renderImageDoc()
-  else renderTextDoc()
+  const restored = restoreSurface(S.doc, seq, viewerWidth)
+  if (!restored) {
+    beginDocSwitch()
+    try {
+      if (S.doc.kind === 'pdf') await renderPdf(seq, pendingPdf)
+      else if (S.doc.kind === 'image') await renderImageDoc(seq)
+      else renderTextDoc()
+    } catch (err) {
+      if (seq !== docOpenSeq) return
+      toast(err.message)
+    }
+  }
   if (seq !== docOpenSeq) return
   syncTaskButtons()
-  updateToolbar()
-  if (savedView) restoreViewState(id, savedView, endDocSwitch)
-  else requestAnimationFrame(() => requestAnimationFrame(endDocSwitch))
-  // 切换文档后焦点回到输入框（以前会掉到 body，接着打中文就打不进去）
+  updateToolbar(false)
+  if (restored || ['pdf', 'docx', 'text'].includes(S.doc.kind)) {
+    const sc = $('#page-scroll')
+    sc.scrollTop = savedView?.scrollTop || 0
+    const tree = $('#tree')
+    restoreTree(tree, savedView?.treeAnchor, savedView?.treeTop || 0)
+    tree.scrollLeft = savedView?.treeLeft || 0
+    viewRestoring = false
+    endDocSwitch()
+    updatePageNav()
+  } else if (savedView) restoreViewState(id, savedView, () => { if (seq === docOpenSeq) endDocSwitch() })
+  else requestAnimationFrame(() => { if (seq === docOpenSeq) { viewRestoring = false; endDocSwitch() } })
+  const ready = performance.now()
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (seq !== docOpenSeq) return
+    const frame = performance.now()
+    const stages = [start,saved,loaded,layout,treeReady,ready,frame]
+    const parts = ['保存','接口','列表','追问树','正文','等帧'].map((label,i) =>
+      label + ' ' + Math.round(stages[i+1]-stages[i]))
+    switchTimes.push(S.doc.kind + ' · ' + (restored ? '复用' : '重建') + ' · ' +
+      Object.keys(S.tree.nodes || {}).length + ' 条追问 · 总计 ' + Math.round(frame-start) +
+      '\n' + parts.join(' / '))
+    if (switchTimes.length > 5) switchTimes.shift()
+  }))
 }
 
 function beginDocSwitch() {
@@ -1439,7 +1577,7 @@ function saveViewState(docId = S.doc?.id) {
   if (!docId) return
   const sc = $('#page-scroll')
   const tree = $('#tree')
-  const v = { scrollTop: sc ? sc.scrollTop : 0, treeTop: tree ? tree.scrollTop : 0, treeLeft: tree ? tree.scrollLeft : 0, collapsed: [...S.collapsed], at: Date.now() }
+  const v = { treeAnchor: treeAnchor(tree), scrollTop: sc ? sc.scrollTop : 0, treeTop: tree ? tree.scrollTop : 0, treeLeft: tree ? tree.scrollLeft : 0, collapsed: [...S.collapsed], at: Date.now() }
   if (S.doc && S.doc.id === docId && S.doc.kind === 'pdf' && sc) {
     v.page = currentPage()
     const el = document.querySelector(`.page[data-page="${v.page}"]`)
@@ -1457,6 +1595,7 @@ function saveViewState(docId = S.doc?.id) {
 let viewRestoring = false
 
 function restoreViewState(docId, view, onDone) {
+  const seq = docOpenSeq
   const v = view || S.views[docId]
   if (!v) {
     viewRestoring = false
@@ -1465,7 +1604,7 @@ function restoreViewState(docId, view, onDone) {
   }
   viewRestoring = true
   const apply = () => {
-    if (!S.doc || S.doc.id !== docId) return
+    if (seq !== docOpenSeq || !S.doc || S.doc.id !== docId) return
     const sc = $('#page-scroll')
     const tree = $('#tree')
     if (sc) {
@@ -1481,7 +1620,7 @@ function restoreViewState(docId, view, onDone) {
       updatePageNav()
     }
     if (tree) {
-      if (typeof v.treeTop === 'number') tree.scrollTop = v.treeTop
+      if (typeof v.treeTop === 'number') restoreTree(tree,v.treeAnchor,v.treeTop)
       if (typeof v.treeLeft === 'number') tree.scrollLeft = v.treeLeft
     }
   }
@@ -1498,7 +1637,7 @@ function restoreViewState(docId, view, onDone) {
   setTimeout(apply, 260)
   setTimeout(apply, 650)
   setTimeout(() => {
-    if (!S.doc || S.doc.id !== docId) return
+    if (seq !== docOpenSeq || !S.doc || S.doc.id !== docId) return
     viewRestoring = false
     saveViewState(docId)
   }, 1100)
@@ -1512,20 +1651,33 @@ function scheduleViewSave() {
 }
 window.addEventListener('beforeunload', () => saveViewState())
 $('#page-scroll')?.addEventListener('scroll', scheduleViewSave, { passive: true })
-$('#tree')?.addEventListener('scroll', scheduleViewSave, { passive: true })
+$('#sidebar')?.addEventListener('scroll', e => { if (e.target.id === 'tree') scheduleViewSave() }, {capture:true, passive:true})
 
 
 /* ================= PDF 渲染 ================= */
-async function renderPdf(seq = docOpenSeq) {
-  const docId = S.doc.id
+async function preparePdf() {
   S.pdfjs ??= await import(VENDOR + 'pdf.min.mjs?v=4.10.38')
   S.pdfjs.GlobalWorkerOptions.workerSrc = VENDOR + 'pdf.worker.wrapper.mjs?v=4.10.38'
+  if (!viewerWorker || viewerWorker.destroyed) viewerWorker = new S.pdfjs.PDFWorker()
+}
+
+async function loadPdf(docId, seq) {
+  await preparePdf()
   const src = window.DT_LOCAL ? await window.DTLocal.fileUrl(docId) : `/api/file/${docId}`
-  const pdf = await S.pdfjs.getDocument({
+  if (seq !== docOpenSeq) return
+  return S.pdfjs.getDocument({
+    worker: viewerWorker,
     url: src,
     cMapUrl: VENDOR + 'cmaps/',
     cMapPacked: true
   }).promise
+}
+
+async function renderPdf(seq, pendingPdf) {
+  const docId = S.doc.id
+  const pdf = await (pendingPdf || loadPdf(docId,seq))
+  if (pdf?.error) throw pdf.error
+  if (!pdf) return
   if (seq !== docOpenSeq) {
     try {
       await pdf.destroy()
@@ -1535,10 +1687,10 @@ async function renderPdf(seq = docOpenSeq) {
   S.pdf = pdf
   pdfOwner = { docId, seq, pdf }
 
-  const first = await pdf.getPage(1)
-  const vp = first.getViewport({ scale: 1 })
+  const width = S.doc.pages?.[0]?.w || (await pdf.getPage(1)).getViewport({scale:1}).width
+  if (seq !== docOpenSeq) return
   const avail = $('#page-scroll').clientWidth - 64
-  S.baseScale = Math.max(0.35, Math.min(2.4, avail / vp.width))
+  S.baseScale = Math.max(0.35, Math.min(2.4, avail / width))
 
   const pages = $('#pages')
   const scroller = $('#page-scroll')
@@ -1548,15 +1700,16 @@ async function renderPdf(seq = docOpenSeq) {
     return r.bottom > root.top - pad && r.top < root.bottom + pad
   }
   const drawOne = async (el) => {
+    if (S.pdf !== pdf || !el.isConnected) return
     try {
       await drawPage(+el.dataset.page, el)
-      el.dataset.drawn = '1'
     } catch (e) {
       console.warn('[draw]', el.dataset.page, e && e.message)
       el.dataset.drawn = '0'
       // 失败了重新挂回观察区，稍后再试，避免永久空白
       setTimeout(() => {
         try {
+          if (S.pdf !== pdf || !el.isConnected) return
           io.observe(el)
         } catch {}
         scheduleHeal(300)
@@ -1565,6 +1718,7 @@ async function renderPdf(seq = docOpenSeq) {
   }
   const io = new IntersectionObserver(
     (entries) => {
+      if (S.pdf !== pdf) return
       for (const e of entries) {
         if (!e.isIntersecting || !nearView(e.target)) continue
         io.unobserve(e.target)
@@ -1575,35 +1729,60 @@ async function renderPdf(seq = docOpenSeq) {
   )
   S.pdfIO = io
 
-  buildingPdf = true
+  const fragment = document.createDocumentFragment()
+  buildingPdf = pdf
   try {
+    // Older imports may lack dimensions. Limit concurrent page requests.
+    let batchEnd = 0
+    let missing = new Map()
     for (let n = 1; n <= pdf.numPages; n++) {
       if (seq !== docOpenSeq) return // 已经切到别的文档，别再往 #pages 里塞页
-      const page = await pdf.getPage(n)
-      const v = page.getViewport({ scale: pageScale(), rotation: (page.rotate + rotationNow()) % 360 })
+      const meta = S.doc.pages?.[n - 1]
+      let v
+      if (meta?.w && meta?.h) {
+        const d = pageDims(meta)
+        v = { width: d.w, height: d.h }
+      } else {
+        if (n > batchEnd) {
+          batchEnd = Math.min(n + 7, pdf.numPages)
+          const requests = []
+          for (let i = n; i <= batchEnd; i++) {
+            const size = S.doc.pages?.[i-1]
+            if (!size?.w || !size?.h) requests.push(pdf.getPage(i).then(page => [i,page]))
+          }
+          missing = new Map(await Promise.all(requests))
+        }
+        if (seq !== docOpenSeq) return
+        const page = missing.get(n)
+        v = page.getViewport({ scale: pageScale(), rotation: (page.rotate + rotationNow()) % 360 })
+      }
       const el = document.createElement('div')
       el.className = 'page'
       el.dataset.page = n
       el.dataset.docId = S.doc.id
-      el.dataset.openSeq = String(docOpenSeq)
+      el.dataset.openSeq = String(seq)
       el.style.width = Math.floor(v.width) + 'px'
       el.style.height = Math.floor(v.height) + 'px'
-      el.innerHTML = '<canvas></canvas><div class="textLayer"></div>'
-      pages.appendChild(el)
-      if (n <= 3) {
-        try {
-          await drawOne(el)
-        } catch (e) {
-          console.warn('[draw]', n, e?.message)
-          io.observe(el) // 失败了留着观察位，滚动时再试
-        }
-      } else {
-        io.observe(el)
+
+      fragment.appendChild(el)
+    }
+    pages.append(fragment)
+    scroller.scrollTop = S.views[docId]?.scrollTop || 0
+    const target = pages.children[currentPage() - 1] || pages.firstElementChild
+    const visible = [target]
+    for (const direction of ['previousElementSibling', 'nextElementSibling']) {
+      let el = target[direction]
+      while (el && nearView(el, 0)) {
+        visible.push(el)
+        el = el[direction]
       }
     }
+    await Promise.all(visible.map(drawOne))
+    if (seq !== docOpenSeq) return
+    for (const el of pages.children) if (el.dataset.drawn !== '1') io.observe(el)
   } finally {
-    buildingPdf = false
-    if (relayoutAgain) {
+    if (buildingPdf === pdf) buildingPdf = false
+    if (S.pdf === pdf && relayoutAgain) {
       relayoutAgain = false
       relayoutPages()
     }
@@ -1612,8 +1791,18 @@ async function renderPdf(seq = docOpenSeq) {
 }
 
 async function drawPage(n, el, page) {
-  page ??= await S.pdf.getPage(n)
+  const owner = S.pdf
+  page ??= await owner.getPage(n)
+  if (S.pdf !== owner || !el.isConnected || el.dataset.docId !== S.doc?.id) return
+  if (!el.querySelector('canvas')) {
+    const canvas = document.createElement('canvas')
+    const layer = document.createElement('div')
+    layer.className = 'textLayer'
+    el.append(canvas, layer)
+  }
   const canvas = el.querySelector('canvas')
+  pageResources.set(canvas, page)
+  el.dataset.openSeq = String(pdfOwner?.seq)
   el.dataset.drawn = '0'
 
   // 同一块 canvas 上有未完成的渲染时，先取消并等它结束，避免并发报错
@@ -1627,6 +1816,7 @@ async function drawPage(n, el, page) {
     } catch {}
   }
 
+  if (owner !== S.pdf || !el.isConnected) return
   const viewport = page.getViewport({ scale: pageScale(), rotation: (page.rotate + rotationNow()) % 360 })
   // 依据真实缩放与屏幕像素比渲染，避免放大后发虚
   // 缩小查看时文字很小，保留完整屏幕像素比；放大到 120% 以上再限制，兼顾清晰度和内存
@@ -1638,6 +1828,7 @@ async function drawPage(n, el, page) {
   const params = { canvasContext: canvas.getContext('2d'), viewport }
   if (dpr !== 1) params.transform = [dpr, 0, 0, dpr, 0, 0]
 
+  const text = page.getTextContent().catch(() => null)
   const task = page.render(params)
   renderTasks.set(canvas, task)
   try {
@@ -1648,15 +1839,17 @@ async function drawPage(n, el, page) {
   } finally {
     if (renderTasks.get(canvas) === task) renderTasks.delete(canvas)
   }
-  await buildTextLayer(page, viewport, el.querySelector('.textLayer'))
+  const content = await text
+  if (owner !== S.pdf || !el.isConnected || renderTasks.has(canvas)) return
+  await buildTextLayer(page, viewport, el.querySelector('.textLayer'), content)
   el.dataset.drawn = '1'
 }
 
-async function buildTextLayer(page, viewport, layer) {
+async function buildTextLayer(page, viewport, layer, content) {
   layer.innerHTML = ''
   layer.style.width = viewport.width + 'px'
   layer.style.height = viewport.height + 'px'
-  const tc = await page.getTextContent()
+  const tc = content || await page.getTextContent()
   const frag = document.createDocumentFragment()
   const spans = []
   let prevEnd = null
@@ -1698,9 +1891,11 @@ async function buildTextLayer(page, viewport, layer) {
   }
   layer.appendChild(frag)
 
+  const widths = spans.map(s => s.getBoundingClientRect().width)
+  let index = 0
   for (const s of spans) {
     const want = parseFloat(s.dataset.w)
-    const got = s.getBoundingClientRect().width
+    const got = widths[index++]
     const angle = parseFloat(s.dataset.angle) || 0
     const parts = []
     if (Math.abs(angle) > 0.001) parts.push(`rotate(${angle}rad)`)
@@ -1737,7 +1932,9 @@ function releaseFarCanvases() {
     if (!c || !c.width) continue
     const r = el.getBoundingClientRect()
     if (r.bottom < root.top - keep || r.top > root.bottom + keep) {
-      // 释放 canvas 的像素缓冲；文字层保留，选区和高亮不受影响
+      if (renderTasks.has(c) || el.dataset.drawn !== '1') continue
+      // Keep the text layer for search and selections, release only offscreen drawing data.
+      pageResources.get(c)?.cleanup()
       c.width = 0
       c.height = 0
       el.dataset.drawn = '0'
@@ -1775,6 +1972,7 @@ async function healBlankPages(force = false) {
       const visible = r.bottom > root.top - 600 && r.top < root.bottom + 600
       if (!visible) continue
       const undrawn = el.dataset.drawn !== '1'
+      if (renderTasks.has(canvas)) continue
       if (force || undrawn || canvasBlank(canvas)) {
         if (n < 12) {
           n++
@@ -1797,8 +1995,9 @@ async function healBlankPages(force = false) {
 }
 
 
-async function renderImageDoc() {
+async function renderImageDoc(seq) {
   const src = window.DT_LOCAL ? await window.DTLocal.fileUrl(S.doc.id) : `/api/file/${S.doc.id}`
+  if (seq !== docOpenSeq) return
   const page = document.createElement('div')
   page.className = 'page image-page'
   page.dataset.page = '1'
@@ -1821,6 +2020,26 @@ function renderTextDoc() {
     enhanceChemBlocks(sheet)
     enhancePlotBlocks(sheet)
   enhanceCodeBlocks(sheet)
+  } else if (S.doc.kind === 'docx' && S.doc.pages[0]?.wordMath && window.katex) {
+    for (const paragraph of text.split(/\n{2,}/)) {
+      const p = document.createElement('p')
+      p.style.whiteSpace = 'pre-wrap'
+      let offset = 0
+      for (const match of paragraph.matchAll(/\\\(([\s\S]*?)\\\)|\\\[([\s\S]*?)\\\]/g)) {
+        p.append(paragraph.slice(offset, match.index))
+        const span = document.createElement('span')
+        try {
+          span.style.cssText = match[2] !== undefined ? 'display:block;overflow-x:auto' : 'display:inline-block;max-width:100%'
+          window.katex.render(match[1] ?? match[2], span, {
+            displayMode: match[2] !== undefined, trust: false, maxSize: 20, maxExpand: 500
+          })
+        } catch { span.textContent = match[0] }
+        p.append(span)
+        offset = match.index + match[0].length
+      }
+      p.append(paragraph.slice(offset))
+      sheet.append(p)
+    }
   } else {
     sheet.innerHTML = text
       .split(/\n{2,}/)
@@ -1858,6 +2077,7 @@ function markDocSelection(range, startEl, sel) {
 
   if (pageEl) {
     const layer = pageEl.querySelector('.textLayer')
+    if (!layer) return
     let cum = 0
     let start = -1
     let end = -1
@@ -2183,7 +2403,7 @@ async function consumeStream(res, task) {
     } else if (ev.type === 'reasoning' && node) {
       node.reasoning = (node.reasoning || '') + ev.text
       if (!current()) return
-      const card = document.querySelector(`.node[data-id="${node.id}"]`)
+      const card = document.querySelector(`#tree .node[data-id="${node.id}"]`)
       if (card) {
         let th = card.querySelector('.think')
         if (!th) {
@@ -2200,13 +2420,13 @@ async function consumeStream(res, task) {
     } else if (ev.type === 'delta' && node) {
       node.answer = (node.answer || '') + ev.text
       if (!current()) return
-      const el = document.querySelector(`.node[data-id="${node.id}"] .answer`)
+      const el = document.querySelector(`#tree .node[data-id="${node.id}"] .answer`)
       if (el) el.textContent = node.answer
       setTaskStatus(task, '生成中…')
     } else if (ev.type === 'usage' && node) {
       node.usage = ev.usage
       if (!current()) return
-      const card = document.querySelector(`.node[data-id="${node.id}"]`)
+      const card = document.querySelector(`#tree .node[data-id="${node.id}"]`)
       const el = card?.querySelector('.node-usage')
       if (el) {
         el.textContent = usageLine(node.usage)
@@ -2237,7 +2457,7 @@ async function consumeStream(res, task) {
         if (S.tree.nodes[doneNode.id]) {
           S.tree.nodes[doneNode.id] = doneNode
           refreshNodeEl(doneNode)
-          document.querySelector(`.node[data-id="${doneNode.id}"]`)?.scrollIntoView({ block: 'nearest' })
+          document.querySelector(`#tree .node[data-id="${doneNode.id}"]`)?.scrollIntoView({ block: 'nearest' })
         }
         setTaskStatus(task, '')
       } else if (S.doc && task.treeKey === currentTreeKey() && task.openSeq !== docOpenSeq) {
@@ -2544,21 +2764,22 @@ function bindWheelZoom() {
 function currentPage() {
   const sc = $('#page-scroll')
   const top = sc.getBoundingClientRect().top
-  let best = 1
-  let bestD = Infinity
-  for (const el of document.querySelectorAll('.page')) {
-    const d = Math.abs(el.getBoundingClientRect().top - top - 10)
-    if (d < bestD) {
-      bestD = d
-      best = +el.dataset.page
-    }
+  const pages = $('#pages').children
+  if (pages.length < 2 || S.doc?.kind !== 'pdf') return 1
+  // Page tops are ordered, including for PDFs with mixed paper sizes.
+  let lo = 0, hi = pages.length - 1
+  const distance = i => pages[i].getBoundingClientRect().top - top - 10
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (distance(mid) < 0) lo = mid + 1
+    else hi = mid
   }
-  return best
+  return lo && Math.abs(distance(lo - 1)) <= Math.abs(distance(lo)) ? lo : lo + 1
 }
 
 function gotoPage(n) {
   if (!S.doc || S.doc.kind !== 'pdf') return
-  const total = document.querySelectorAll('.page').length
+  const total = $('#pages').childElementCount
   const page = Math.min(total, Math.max(1, n))
   const el = document.querySelector(`.page[data-page="${page}"]`)
   if (!el) return
@@ -2682,7 +2903,7 @@ async function saveSettings() {
 
 /* ================= 绑定 ================= */
 /* ================= 工具条：页码 / 旋转 / 高亮 ================= */
-function updateToolbar() {
+function updateToolbar(refreshNav = true) {
   const pdf = Boolean(S.doc && S.doc.kind === 'pdf')
   $('#page-nav').hidden = !pdf
   $('#btn-rotate').hidden = !pdf
@@ -2694,12 +2915,12 @@ function updateToolbar() {
     d.style.background = d.dataset.color
     d.classList.toggle('sel', d.dataset.color === S.hlColor)
   }
-  updatePageNav()
+  if (refreshNav) updatePageNav()
 }
 
 function updatePageNav() {
   if (!S.doc || S.doc.kind !== 'pdf') return
-  const total = document.querySelectorAll('.page').length
+  const total = $('#pages').childElementCount
   const cur = currentPage()
   const inp = $('#page-input')
   if (document.activeElement !== inp) inp.value = cur
@@ -2719,6 +2940,7 @@ function renderHighlights() {
   const hide = rotationNow() !== 0
   for (const el of document.querySelectorAll('.page')) {
     let layer = el.querySelector('.hl-layer')
+    if (!layer && (hide || !S.highlights.some(h => h.page === +el.dataset.page))) continue
     if (!layer) {
       layer = document.createElement('div')
       layer.className = 'hl-layer'
@@ -3057,9 +3279,9 @@ function jumpToNode(id) {
   closeTreeView()
   // 不能用默认的 preserve：renderTree 会在下一帧把 scrollTop 还原回旧位置，
   // 把刚才的定位直接冲掉（v179 用户报「点块定位不回去」就是这个原因）。
-  renderTree({ preserve: false })
+  renderTree({ preserve: false, focusId: id })
   requestAnimationFrame(() => {
-    const el = document.querySelector(`.node[data-id="${id}"]`)
+    const el = document.querySelector(`#tree .node[data-id="${id}"]`)
     if (!el) return
     // .node 包着整棵子树的 .children，比卡片大得多；直接对它 scrollIntoView
     // 会按"整棵子树"居中，卡片本身反而落到视口外。要定位的是这一条自己的卡片。
@@ -3288,7 +3510,10 @@ function bind() {
   })
   $('#instr-clear')?.addEventListener('click', clearInstructions)
   $('#kb-edit')?.addEventListener('click', () => {
-    if (S.doc) openKbPicker(S.doc.id)
+    if (S.doc) {
+      closeKbPop()
+      startKbSelecting(S.doc.id)
+    }
   })
   $('#kb-clear')?.addEventListener('click', clearKnowledge)
   document.addEventListener('mousedown', (e) => {

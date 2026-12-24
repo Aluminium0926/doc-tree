@@ -57,6 +57,7 @@ fs.writeFileSync(path.join(pptxVendor, 'pako-esm.js'), "import './pako.js'\nexpo
 copy(path.join(here, 'NotoSansSC.woff2'), path.join(pptxVendor, 'NotoSansSC.woff2'))
 copy(path.join(here, 'NotoSansSC-LICENSE.txt'), path.join(pptxVendor, 'NotoSansSC-LICENSE.txt'))
 copy(path.join(here, 'mobile.css'), path.join(out, 'mobile.css'))
+copy(path.join(root, 'lib', 'word-math.mjs'), path.join(out, 'src', 'word-math.mjs'))
 copy(path.join(root, 'lib', 'context.mjs'), path.join(out, 'src', 'context.mjs'))
 copy(path.join(root, 'node_modules', 'mammoth', 'mammoth.browser.min.js'), path.join(out, 'vendor', 'mammoth.browser.min.js'))
 copy(path.join(root, 'node_modules', 'jszip', 'dist', 'jszip.min.js'), path.join(out, 'vendor', 'jszip.min.js'))

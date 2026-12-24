@@ -1,5 +1,11 @@
 // 模型调用：优先本地/服务端代理（/proxy/llm），不可用时直连（OpenAI 兼容 / Anthropic）
 import { readConfig, thinkingParams } from './config.js'
+import { wellFormed } from './context.mjs'
+
+// 发送前统一清理孤立 UTF-16 代理字符，避免上游 JSON 解析报 unexpected end of hex escape。
+function safeJson(value) {
+  return JSON.stringify(value, (_, v) => (typeof v === 'string' ? wellFormed(v) : v))
+}
 
 function resolveFormat(baseUrl, explicit) {
   if (explicit === 'anthropic' || explicit === 'openai') return explicit
@@ -236,8 +242,8 @@ export async function chat(messages, { maxTokens = 700, effort } = {}) {
   const format = resolveFormat(cfg.baseUrl, cfg.apiFormat)
   const payload =
     format === 'anthropic'
-      ? JSON.stringify(anthropicBody(cfg, messages, { maxTokens }))
-      : JSON.stringify({
+      ? safeJson(anthropicBody(cfg, messages, { maxTokens }))
+      : safeJson({
           model: cfg.model,
           messages,
           max_tokens: maxTokens,
@@ -266,8 +272,8 @@ export async function streamChat(messages, onDelta, { signal, model, onReasoning
   const format = resolveFormat(base, provider?.format ?? cfg.apiFormat)
   const payload =
     format === 'anthropic'
-      ? JSON.stringify(anthropicBody(cfg, messages, { model, stream: true, maxTokens: 4096 }))
-      : JSON.stringify({
+      ? safeJson(anthropicBody(cfg, messages, { model, stream: true, maxTokens: 4096 }))
+      : safeJson({
           model: model || cfg.model,
           messages,
           stream: true,
@@ -426,7 +432,7 @@ function toolSpecsFor(format, specs) {
 
 async function openaiToolRound(cfg, messages, tools, { signal, onDelta, onReasoning, model, provider, webSearch, onWebEvent, onSources, effort }) {
   const webTools = [{ type: 'deepseek_web_search' }, { type: 'deepseek_read_url' }]
-  const payload = JSON.stringify({
+  const payload = safeJson({
     model: model || cfg.model,
     messages,
     stream: true,
@@ -507,7 +513,7 @@ async function anthropicToolRound(cfg, messages, tools, { signal, onDelta, onRea
       i === tools.length - 1 ? { ...tool, cache_control: { type: 'ephemeral' } } : tool
     )
   }
-  const res = await requestModel(cfg, JSON.stringify(body), signal, provider)
+  const res = await requestModel(cfg, safeJson(body), signal, provider)
   if (!res.ok) throw new Error(explain(res.status, await res.text()))
   const reader = res.body.getReader()
   const dec = new TextDecoder()

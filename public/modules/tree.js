@@ -25,10 +25,137 @@ export function setTreeDeps(next) {
 }
 
 /* ================= 追问树 ================= */
-export function renderTree({ preserve = true } = {}) {
+// Avoid building thousands of KaTeX elements before the first document paint.
+const answerHTML = new Map()
+const surfaceStyle = document.createElement('style')
+surfaceStyle.textContent = '.tree-surface{position:absolute;inset:0;overflow:auto;padding:12px 28px;contain:layout paint}'
+document.head.appendChild(surfaceStyle)
+let answerObserver
+const deferredAnswers = new WeakMap()
+// A parked tree belongs to a single viewer cache entry. Only reuse an exact snapshot.
+export function parkTree() {
+  if (!answerObserver) return null
+  const root = $('#tree')
+  const nodes = Object.values(S.tree.nodes)
+  if (nodes.some(n=>n.status==='streaming') || root.querySelector('canvas, iframe, video, .streaming, .plot-board') ||
+      root.getElementsByTagName('*').length > 6500) return null
+  const signature = JSON.stringify(S.tree)
+  if (signature.length > 1200000) return null
+  answerObserver.disconnect()
+  answerObserver = null
+  for (const el of root.querySelectorAll('.armed,.tv-flash')) el.classList.remove('armed','tv-flash')
+  const switching = root.classList.contains('is-switching')
+  root.removeAttribute('id')
+  root.classList.remove('is-switching')
+  root.inert = true
+  root.style.opacity = '0'
+  root.style.contentVisibility = 'hidden'
+  const active = document.createElement('div')
+  active.id = 'tree'
+  active.className = switching ? 'tree-surface is-switching' : 'tree-surface'
+  root.before(active)
+  return {signature, collapsed:[...S.collapsed], root, tree:S.tree}
+}
+
+function paintAnswer(ans, n) {
+  deferredAnswers.delete(ans)
+  answerObserver?.unobserve(ans)
+  if (ans.hasAttribute('data-stub')) {
+    const node = ans.parentElement.parentElement
+    const card = nodeEl(n, +node.dataset.depth, null, true, node.lastElementChild.childElementCount > 0)
+    ans.parentElement.replaceWith(card)
+    return
+  }
+  ans.style.removeProperty('white-space')
+  const source = n.answer || ''
+  let html = answerHTML.get(source)
+  if (html === undefined) {
+    html = renderMarkdown(source)
+    if (source.length + html.length < 100000 && source.includes('$') && window.katex) {
+      if (answerHTML.size >= 16) answerHTML.delete(answerHTML.keys().next().value)
+      answerHTML.set(source,html)
+    }
+  }
+  ans.innerHTML = html
+  enhanceChemBlocks(ans)
+  enhancePlotBlocks(ans)
+  enhanceCodeBlocks(ans)
+}
+
+export function treeAnchor(root) {
+  if (!answerObserver || !root?.scrollTop) return null
+  const top = root.getBoundingClientRect().top
+  for (const card of root.querySelectorAll('.node-card')) {
+    const r = card.getBoundingClientRect()
+    if (r.height && r.bottom > top + 1) return { id: card.parentElement.dataset.id, offset: r.top - top }
+  }
+  return null
+}
+
+export function restoreTree(root, anchor, fallback = 0) {
+  if (anchor && answerObserver) {
+    const card = root.querySelector('.node[data-id="'+CSS.escape(anchor.id)+'"] > .node-card')
+    if (card && card.offsetHeight) {
+      root.scrollTop += card.getBoundingClientRect().top - root.getBoundingClientRect().top - anchor.offset
+      return
+    }
+  }
+  root.scrollTop = fallback
+}
+
+function observeAnswers(root) {
+  const pending = new Set()
+  let scheduled = false
+  const io = new IntersectionObserver(entries => {
+    if (io !== answerObserver) return
+    for (const e of entries) {
+      if (e.isIntersecting) pending.add(e.target)
+      else pending.delete(e.target)
+    }
+    if (!scheduled && pending.size) {
+      scheduled = true
+      requestAnimationFrame(drain)
+    }
+  }, {root, rootMargin:'800px 0px'})
+  function drain() {
+    if (io !== answerObserver) return
+    const top = root.getBoundingClientRect().top
+    const bottom = top + root.clientHeight
+    const ordered = [...pending].map(ans => {
+      const r = ans.getBoundingClientRect()
+      return {ans, distance: Math.max(0, top-r.bottom, r.top-bottom)}
+    }).sort((a,b)=>a.distance-b.distance)
+    const anchor = treeAnchor(root)
+    const start = performance.now()
+    for (const {ans, distance} of ordered) {
+      if (distance > 0 && root.classList.contains('is-switching')) break
+      pending.delete(ans)
+      const n = deferredAnswers.get(ans)
+      if (!n || !ans.isConnected) continue
+      paintAnswer(ans,n)
+      if (performance.now()-start >= 8) break
+    }
+    if (anchor) restoreTree(root, anchor)
+    scheduled = pending.size > 0
+    if (scheduled) requestAnimationFrame(drain)
+  }
+  return io
+}
+
+export function renderTree({ preserve = true, focusId, parked } = {}) {
   const treeRoot = $('#tree')
-  const prevTop = treeRoot ? treeRoot.scrollTop : 0
-  const prevLeft = treeRoot ? treeRoot.scrollLeft : 0
+  if (!treeRoot.classList.contains('tree-surface')) {
+    const surface = document.createElement('div')
+    surface.style.cssText = 'position:relative;flex:1;min-height:0'
+    treeRoot.before(surface)
+    treeRoot.classList.add('tree-surface')
+    surface.appendChild(treeRoot)
+  }
+  const anchor = preserve ? treeAnchor(treeRoot) : null
+  answerObserver?.disconnect()
+  answerObserver = null
+  const prevTop = preserve && treeRoot ? treeRoot.scrollTop : 0
+  const prevLeft = preserve && treeRoot ? treeRoot.scrollLeft : 0
   const g = (S.groups || []).find((x) => (x.docIds || []).includes(S.doc?.id))
   const tag = $('#tree-group')
   if (tag) {
@@ -42,9 +169,30 @@ export function renderTree({ preserve = true } = {}) {
   const root = $('#tree')
   root.innerHTML = ''
   if (!nodes.length) {
+    parked?.root.remove()
     root.innerHTML = '<div class="tree-empty">还没有追问。<br>在文档里选中一段文字试试。</div>'
     return
   }
+  if (parked && parked.collapsed.length === S.collapsed.size &&
+      parked.collapsed.every(id=>S.collapsed.has(id)) && parked.signature === JSON.stringify(S.tree) &&
+      parked.signature === JSON.stringify(parked.tree)) {
+    S.tree = parked.tree
+    const switching = root.classList.contains('is-switching')
+    root.remove()
+    const active = parked.root
+    parked.root = null
+    active.id = 'tree'
+    active.classList.toggle('is-switching',switching)
+    active.inert = false
+    active.style.opacity = ''
+    active.style.contentVisibility = ''
+    answerObserver = observeAnswers(active)
+    for (const ans of active.querySelectorAll('[data-stub]')) answerObserver.observe(ans)
+    syncTreeGap()
+    return
+  }
+  parked?.root.remove()
+  if (nodes.length >= 12 && window.IntersectionObserver) answerObserver = observeAnswers(root)
   const kids = new Map()
   for (const n of nodes) {
     const k = n.parentId && S.tree.nodes[n.parentId] ? n.parentId : 'root'
@@ -58,11 +206,28 @@ export function renderTree({ preserve = true } = {}) {
     for (const n of arr) root.appendChild(nodeEl(n, depth, kids))
   }
   build('root', 0)
+  const observer = answerObserver
+  if (observer) {
+    const id = focusId || anchor?.id
+    const ans = id ? root.querySelector('.node[data-id="'+CSS.escape(id)+'"] > .node-card > .answer') : root.querySelector('.answer')
+    if (ans && deferredAnswers.has(ans)) paintAnswer(ans, deferredAnswers.get(ans))
+    // Finish visible answers as a batch. The observer handles the overscan after reveal.
+    if (!id) {
+      const bottom = root.getBoundingClientRect().bottom
+      const visible = []
+      for (const el of root.querySelectorAll('[data-stub]')) {
+        const rect = el.getBoundingClientRect()
+        if (rect.top >= bottom) break
+        if (rect.height) visible.push(el)
+      }
+      for (const el of visible) paintAnswer(el,deferredAnswers.get(el))
+    }
+  }
   syncTreeGap()
   if (preserve) {
     requestAnimationFrame(() => {
-      if (!treeRoot || !S.doc) return
-      treeRoot.scrollTop = prevTop
+      if (!treeRoot || !S.doc || observer !== answerObserver) return
+      restoreTree(treeRoot,anchor,prevTop)
       treeRoot.scrollLeft = prevLeft
     })
   }
@@ -112,7 +277,7 @@ export function appendNodeEl(n) {
     if (!root.querySelector('.node')) root.innerHTML = ''
     root.appendChild(el)
   } else {
-    const parentEl = document.querySelector(`.node[data-id="${n.parentId}"]`)
+    const parentEl = document.querySelector(`#tree .node[data-id="${n.parentId}"]`)
     if (!parentEl) return renderTree()
     let box = parentEl.querySelector(':scope > .children')
     if (!box) {
@@ -126,14 +291,13 @@ export function appendNodeEl(n) {
 }
 
 export function refreshNodeEl(n) {
-  const el = document.querySelector(`.node[data-id="${n.id}"]`)
+  const el = document.querySelector(`#tree .node[data-id="${n.id}"]`)
   if (!el) return renderTree()
   el.replaceWith(nodeEl(n, nodeDepth(n.id), kidsMap()))
   syncTreeMeta()
 }
 
-export function nodeEl(n, depth, kids) {
-  const hasKids = (kids.get(n.id) || []).length > 0
+export function nodeEl(n, depth, kids, cardOnly = false, hasKids = !!kids?.get(n.id)?.length) {
   const el = document.createElement('div')
   el.className = 'node' + (S.collapsed.has(n.id) ? ' collapsed' : '')
   el.dataset.id = n.id
@@ -141,6 +305,21 @@ export function nodeEl(n, depth, kids) {
 
   const card = document.createElement('div')
   card.className = 'node-card'
+
+  if (answerObserver && kids && !cardOnly && n.status !== 'streaming' && n.answer) {
+    const q = document.createElement('div')
+    q.className = 'node-q'
+    q.textContent = n.question
+    const ans = document.createElement('div')
+    ans.className = 'answer markdown'
+    ans.dataset.stub = ''
+    ans.style.whiteSpace = 'pre-wrap'
+    ans.textContent = n.answer
+    card.append(q,ans)
+    deferredAnswers.set(ans,n)
+    answerObserver.observe(ans)
+    return connect(card)
+  }
 
   const top = document.createElement('div')
   top.className = 'node-top'
@@ -179,10 +358,7 @@ export function nodeEl(n, depth, kids) {
 
   const ans = document.createElement('div')
   ans.className = 'answer markdown' + (n.status === 'streaming' ? ' streaming' : '')
-  ans.innerHTML = renderMarkdown(n.answer || '')
-  enhanceChemBlocks(ans)
-  enhancePlotBlocks(ans)
-  enhanceCodeBlocks(ans)
+  paintAnswer(ans,n)
   card.appendChild(ans)
 
   const acts = document.createElement('div')
@@ -240,13 +416,15 @@ export function nodeEl(n, depth, kids) {
     top.querySelector('.quote')?.addEventListener('click', () => locate(n.anchor))
   }
 
-  el.appendChild(card)
+  return cardOnly ? card : connect(card)
 
-  const children = document.createElement('div')
-  children.className = 'children'
-  for (const c of (kids.get(n.id) || [])) children.appendChild(nodeEl(c, depth + 1, kids))
-  el.appendChild(children)
-  return el
+  function connect(card) {
+    const children = document.createElement('div')
+    children.className = 'children'
+    for (const c of (kids.get(n.id) || [])) children.appendChild(nodeEl(c, depth + 1, kids))
+    el.append(card, children)
+    return el
+  }
 }
 
 export function locate(anchor) {

@@ -4,7 +4,7 @@ import { extract } from './extract.js'
 import { publicConfig, readConfig, writeConfig } from './config.js'
 import { chat, streamChat, streamChatWithTools, ocrImage, webResearch } from './llm.js'
 import { webToolSpecs, searchWeb, fetchWeb } from './websearch.js'
-import { buildAskMessages, buildSummaryMessages, treeToMarkdown, TOOL_SPECS, execTool, resolveToolDoc } from './context.mjs'
+import { buildAskMessages, buildSummaryMessages, treeToMarkdown, TOOL_SPECS, execTool, resolveToolDoc, safeSlice } from './context.mjs'
 import { appendUsage, collectUsageRecords } from './usage.js'
 
 const json = (obj, status = 200) =>
@@ -246,7 +246,7 @@ async function handleAsk(init) {
     docId: body.docId,
     parentId: body.parentId || null,
     anchor: body.anchor || { kind: 'doc', page: 1, quote: '' },
-    question: String(body.question || '请讲解这段内容').slice(0, 2000),
+    question: safeSlice(body.question || '请讲解这段内容', 0, 2000),
     answer: '',
     model: useModel,
     status: 'streaming',
@@ -344,7 +344,7 @@ async function handleAsk(init) {
     }
     clearTimeout(timeout)
     if (init?.signal) init.signal.removeEventListener('abort', onAbort)
-    if (node.reasoning) node.reasoning = node.reasoning.slice(0, 6000)
+    if (node.reasoning) node.reasoning = safeSlice(node.reasoning, 0, 6000)
     delete node.status
     await withTreeWriteLock(() =>
       db.updateTree(treeKeyForDoc(body.docId), (latest) => {
@@ -972,6 +972,21 @@ async function handleApi(path, init) {
     if (m && method === 'GET') {
       const doc = await db.getDoc(m[1])
       if (!doc) return json({ error: '文档不存在' }, 404)
+      if (doc.kind === 'docx' && doc.ext === '.docx' && doc.pages?.[0]?.wordMath == null) {
+        try {
+          const { pages } = await extract(await (await db.getFile(doc.id)).blob.arrayBuffer(), '.docx')
+          const updated = await db.updateDoc(doc.id, latest => {
+            if (latest && latest.pages?.[0]?.wordMath == null && latest.hash === doc.hash) {
+              if (pages[0].wordMath) {
+                latest.pages = pages
+                latest.summary = ''
+              } else latest.pages[0].wordMath = false
+            }
+            return latest
+          })
+          if (updated) Object.assign(doc, updated)
+        } catch (err) { console.warn('DOCX 公式升级失败，保留原文', err.message) }
+      }
       return json({ doc, tree: await docTree(m[1]) })
     }
     if (m && method === 'DELETE') {
@@ -1008,7 +1023,7 @@ async function handleApi(path, init) {
     const body = await bodyJson(init)
     const doc = await db.getDoc(body.docId)
     if (!doc) return json({ error: '文档不存在' }, 404)
-    const text = String(body.text || '').trim().slice(0, 500)
+    const text = safeSlice(String(body.text || '').trim(), 0, 500)
     if (!text) return json({ error: '指令不能为空' }, 400)
     if (/^(清除|清空).*指令$/.test(text)) {
       const saved = await db.updateDoc(body.docId, (latest) => {
@@ -1029,7 +1044,7 @@ async function handleApi(path, init) {
         ],
         { maxTokens: 60 }
       )
-      reply = String(s || '').trim().slice(0, 60)
+      reply = safeSlice(String(s || '').trim(), 0, 60)
     } catch {}
     const saved = await db.updateDoc(body.docId, (latest) => {
       latest.instructions = [...(latest.instructions || []), text].slice(-20)
@@ -1101,7 +1116,7 @@ async function handleApi(path, init) {
         node.stopped = true
         send({ type: 'stopped' })
       }
-      if (node.reasoning) node.reasoning = node.reasoning.slice(0, 6000)
+      if (node.reasoning) node.reasoning = safeSlice(node.reasoning, 0, 6000)
       delete node.status
       await withTreeWriteLock(() =>
         db.updateTree(treeKeyForDoc(body.docId), (latest) => {
