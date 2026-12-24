@@ -7,11 +7,11 @@
 | 平台 | 文件 |
 |---|---|
 | Windows | `DocTree-win32-x64.zip`（解压运行 `DocTree.exe`） |
-| macOS arm64 | `DocTree-darwin-arm64.zip` / `DocTree-darwin-arm64.dmg` |
-| macOS x64 | `DocTree-darwin-x64.zip` / `DocTree-darwin-x64.dmg` |
+| macOS arm64 | `DocTree-darwin-arm64.zip` |
+| macOS x64 | `DocTree-darwin-x64.zip` |
 | Web | `release-web.zip` |
 
-Android 本次没有重新打包，继续使用 v1.4.11 的产物。
+Android 本次没有重新打包，继续使用 v1.4.11 的产物；macOS 本次使用交叉构建，只提供 zip，未生成 DMG。
 
 ## Word / WordMath
 
